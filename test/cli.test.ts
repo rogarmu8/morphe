@@ -42,6 +42,18 @@ test("the command line: bad options and missing sessions stop ch with status 2",
   assert.match(ch(["-s"], run).err, /ch -s needs a terminal/);
 });
 
+test("ch model saves the model and thinking level that ch then uses; CH_MODEL and CH_EFFORT still win", () => {
+  const run = { home: home(), cwd: tmp() };
+  assert.equal(ch(["model", "fake/prompt", "xhigh"], run).code, 0);
+  assert.deepEqual(readJson(path.join(run.home, ".ch", "settings.json")), { model: "fake/prompt", effort: "xhigh" });
+  assert.match(ch(["-p", "hi"], run).out, /ch -s|bash/, "the saved model answered (fake/prompt)");
+  assert.equal(ch(["-p", "hi"], { ...run, env: echo }).out, "hi\n", "CH_MODEL wins");
+  assert.match(ch(["model", "fake/echo", "extreme"], run).err, /thinking level is one of/);
+  assert.match(ch(["model", "no-provider"], run).err, /<provider>\/<model>/);
+  assert.equal(ch(["model", "fake/echo", "default"], run).code, 0);
+  assert.deepEqual(readJson(path.join(run.home, ".ch", "settings.json")), { model: "fake/echo" });
+});
+
 test("-p reads the message from stdin when there's none on the command line", () => {
   const r = ch(["-p"], { home: home(), cwd: tmp(), env: echo, input: "from stdin\n" });
   assert.equal(r.out, "from stdin\n");

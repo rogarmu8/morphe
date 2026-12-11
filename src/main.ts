@@ -19,6 +19,9 @@ const USAGE = `ch: a coding agent with one tool, bash
   ch login [provider] log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek
   ch logout [provider]
                       remove a saved key, or end the ChatGPT sign-in (chatgpt)
+  ch model            pick the model and its thinking level from the providers you're logged in to
+  ch model <provider>/<model> [low|medium|high|xhigh|max|default]
+                      set them directly
 
 Settings are environment variables: CH_MODEL, CH_EFFORT, CH_WINDOW, CH_COMPACT_AT, CH_BASE_URL, CH_API_KEY, CH_TRUST.`;
 
@@ -31,6 +34,10 @@ const args = process.argv.slice(2), words: string[] = [];
 if ((args[0] === "login" || args[0] === "logout") && args.length <= 2) {
   const auth = await import("./auth.ts");
   await auth[args[0]](args[1]).catch((e: Error) => fail(e.message));
+  process.exit(0);
+}
+if (args[0] === "model" && args.length <= 3) {
+  await (await import("./models.ts")).model(args[1], args[2]).catch((e: Error) => fail(e.message));
   process.exit(0);
 }
 

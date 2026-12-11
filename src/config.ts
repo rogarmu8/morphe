@@ -1,10 +1,11 @@
-import { defaultModel } from "./auth.ts";
+import { settings } from "./models.ts";
 
-// Settings. Each is an environment variable with a default; there's no config file. To change a default for good,
-// replace this file in ~/.ch/ (or in a project's .ch/), as with any of ch's files (see overrides.ts):
+// Settings. Each is an environment variable with a default. The model and its thinking level can also be picked with
+// `ch model` (saved in ~/.ch/settings.json). To change another default for good, replace this file in ~/.ch/ (or in a
+// project's .ch/), as with any of ch's files (see overrides.ts):
 //   export * from "ch/config.ts";  export const DEFAULT_TIMEOUT_S = 1800;
-export const MODEL = process.env.CH_MODEL ?? defaultModel() ?? "anthropic/claude-opus-5-5"; // defaultModel: ch login
-export const EFFORT = process.env.CH_EFFORT; // low | medium | high | xhigh | max; unset = the connector's default
+export const MODEL = process.env.CH_MODEL ?? settings().model ?? "anthropic/claude-opus-5-5";
+export const EFFORT = process.env.CH_EFFORT ?? settings().effort; // low | medium | high | xhigh | max; unset = the connector's default
 export const WINDOW = Number(process.env.CH_WINDOW) || undefined; // the context window in tokens; unset = the connector's
 export const COMPACT_AT = Number(process.env.CH_COMPACT_AT) || 0.95; // the share of the window that triggers the summary
 export const DEFAULT_TIMEOUT_S = 600; // when a command doesn't set timeout_s

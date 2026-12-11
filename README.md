@@ -1,7 +1,7 @@
 # ch — coding harness
 
 A tiny, model-agnostic coding agent harness in TypeScript, inspired by [FreeHand](https://github.com/microsoft/FreeHand)
-and [pi](https://github.com/earendil-works/pi). About 1,450 lines of code (1,800 with comments), no build step.
+and [pi](https://github.com/earendil-works/pi). About 1,550 lines of code (1,950 with comments), no build step.
 
 **Give the model a shell, its own context, and a meter, and let it decide everything else.**
 
@@ -40,8 +40,9 @@ Then log in to a model provider:
 ch login
 ```
 
-It asks which provider (Anthropic, OpenAI, OpenRouter or DeepSeek), then how: in the browser, or with an API key, and
-whether to make that provider ch's default. See [Log in](#log-in).
+It asks which provider (Anthropic, OpenAI, OpenRouter or DeepSeek), then how: in the browser, or with an API key. Then
+it lists that provider's models to pick one, and its thinking level. Everything is a numbered list. See
+[Log in](#log-in).
 
 ## Run
 
@@ -54,6 +55,8 @@ ch -s                               # list every session, and pick one by number
 ch --session <id>                   # continue a session by its id
 ch -p "fix the failing test"        # headless: the work on stderr, the final reply on stdout
 git diff | ch -p                    # headless, with the message on stdin
+ch login                            # log in to a model provider
+ch model                            # pick the model and its thinking level
 ```
 
 Headless runs exit with `0` (done), `1` (error), `2` (bad setup: an unknown option, a missing session, an untrusted
@@ -83,8 +86,27 @@ An environment variable wins over a saved key: `ANTHROPIC_API_KEY`, `OPENAI_API_
 
 ### Models
 
-`CH_MODEL=<provider>/<model id>` picks the model. Without it, ch uses the default you chose in `ch login`, else
-`anthropic/claude-opus-5-5`.
+`ch model` lists the models of every provider you're logged in to, numbered (type part of a name to narrow a long
+list), then the thinking levels: the ones the model takes, for Claude (the Models API says), or all of them for the
+others. Your choice goes in `~/.ch/settings.json`. `ch model <provider>/<model> [level]` sets them directly; `default`
+leaves the level to the provider.
+
+```
+$ ch model
+ch uses deepseek/deepseek-flash, thinking high. Looking up the models you can use...
+  Not logged in to: openai, chatgpt, openrouter (ch login)
+   1. anthropic/claude-opus-5-5
+   2. anthropic/claude-sonnet-5-5
+   3. deepseek/deepseek-flash  (now)
+   4. deepseek/deepseek-v4-pro
+Model (a number, part of a name, or Enter to keep deepseek/deepseek-flash): 1
+Thinking level:
+     0. default (high)
+     1. low
+     ...
+```
+
+`CH_MODEL=<provider>/<model id>` and `CH_EFFORT` win over that choice, for one run:
 
 ```bash
 CH_MODEL=anthropic/claude-sonnet-5-5 ch
@@ -376,6 +398,7 @@ down to the folder ch runs in.
 | `src/overrides.ts` | the override layers | no |
 | `src/main.ts` | the entry point: the command line, `ch -s`, `ch login`, trust, overrides, then the CLI | no |
 | `src/auth.ts` | `ch login` and `ch logout`, the saved keys the providers read, and the ChatGPT sign-in's tokens | no |
+| `src/models.ts` | `ch model`: the models each provider offers, and the saved choice | no |
 | `bin/ch.js` | the `ch` command: strips ch's types when installed in `node_modules`, then runs `main.ts` | no |
 
 ### Adding a model connector

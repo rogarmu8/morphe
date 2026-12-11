@@ -15,16 +15,16 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { Writable } from "node:stream";
+import { pick, saveSettings, settings } from "./models.ts";
 
 export const AUTH = path.join(os.homedir(), ".ch", "auth.json");
 
-// model: the one suggested as the default; baseURL: the API, for the OpenAI-compatible ones.
-export const PROVIDERS: Record<string, { name: string; keys: string; model?: string; baseURL?: string }> = {
-  anthropic: { name: "Anthropic (Claude)", keys: "https://platform.claude.com/settings/keys", model: "claude-opus-5-5" },
+// keys: where to create a key; baseURL: the API, for the OpenAI-compatible ones.
+export const PROVIDERS: Record<string, { name: string; keys: string; baseURL?: string }> = {
+  anthropic: { name: "Anthropic (Claude)", keys: "https://platform.claude.com/settings/keys" },
   openai: { name: "OpenAI", keys: "https://platform.openai.com/api-keys" },
   openrouter: { name: "OpenRouter", keys: "https://openrouter.ai/settings/keys", baseURL: "https://openrouter.ai/api/v1" },
-  deepseek: { name: "DeepSeek", keys: "https://platform.deepseek.com/api_keys", model: "deepseek-flash",
-    baseURL: "https://api.deepseek.com" },
+  deepseek: { name: "DeepSeek", keys: "https://platform.deepseek.com/api_keys", baseURL: "https://api.deepseek.com" },
 };
 
 // OpenAI's addresses for Sign in with ChatGPT (an object, so tests can point them at a stand-in).
@@ -34,7 +34,7 @@ const SCOPES = "openid profile email offline_access resource.invoke chatgpt.toke
 // chatgpt: the ChatGPT sign-in's tokens. chatgptClient and chatgptHost stay after a logout: OpenAI registers ch once
 // per machine (the host) and gives it a client id to sign in with from then on.
 type Tokens = { access: string; refresh: string; expires: number; email?: string };
-type Store = { model?: string; keys: Record<string, string>; chatgpt?: Tokens; chatgptClient?: string; chatgptHost?: string };
+type Store = { keys: Record<string, string>; chatgpt?: Tokens; chatgptClient?: string; chatgptHost?: string };
 function read(): Store {
   try { return { keys: {}, ...JSON.parse(fs.readFileSync(AUTH, "utf8")) }; } catch { return { keys: {} }; }
 }
@@ -48,7 +48,7 @@ function save(change: (s: Store) => void) {
 }
 
 export const stored = (provider: string): string | undefined => read().keys[provider];
-export const defaultModel = (): string | undefined => read().model;
+export const chatgptSignedIn = () => !!read().chatgpt;
 
 export async function login(name?: string) {
   const io = prompt();
@@ -77,13 +77,14 @@ export async function login(name?: string) {
       if (r.status !== 0) throw new Error("`ant auth login` didn't finish");
       if (stored("anthropic")) save((s) => void delete s.keys.anthropic); // a saved key would win over the sign-in
       console.log("Signed in. ch uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
+      const again = prompt();
+      try { await pick(again, "anthropic"); } finally { again.close(); }
       return;
     }
     if (how === "1" && id === "openai") {
-      const models = await chatgptSignIn(io);
-      io.say(`Signed in${read().chatgpt?.email ? ` as ${read().chatgpt?.email}` : ""}. Models on your plan: ` +
-        (models.join(", ") || "(OpenAI didn't list them)"));
-      await offerDefault(io, "chatgpt", "ChatGPT", models[0]);
+      await chatgptSignIn(io);
+      io.say(`Signed in${read().chatgpt?.email ? ` as ${read().chatgpt?.email}` : ""}.`);
+      await pick(io, "chatgpt");
       return;
     }
     let key: string;
@@ -96,24 +97,10 @@ export async function login(name?: string) {
     }
     save((s) => { s.keys[id] = key; });
     io.say(`Saved to ${AUTH}`);
-    await offerDefault(io, id, p.name, p.model);
+    await pick(io, id);
   } finally {
     io.close();
   }
-}
-
-// Offers to make `provider` ch's default, with `model` suggested.
-async function offerDefault(io: Prompt, provider: string, name: string, model?: string) {
-  const current = defaultModel() ?? process.env.CH_MODEL ?? "anthropic/claude-opus-5-5";
-  if (current.startsWith(`${provider}/`)) return;
-  const suggest = model ? `${provider}/${model}` : "";
-  const answer = await io.ask(`ch uses ${current} by default. Use ${name} instead? Its model id` +
-    (suggest ? ` (Enter for ${suggest}, n to keep ${current}): ` : `, as ${provider}/<model> (Enter to keep ${current}): `));
-  const chosen = answer === "n" || answer === "N" ? "" : answer || suggest;
-  if (!chosen) return;
-  const full = chosen.startsWith(`${provider}/`) ? chosen : `${provider}/${chosen}`;
-  save((s) => { s.model = full; });
-  io.say(`ch now uses ${full}${process.env.CH_MODEL ? " (CH_MODEL, which is set here, still wins)" : ""}.`);
 }
 
 export async function logout(name?: string) {
@@ -129,7 +116,8 @@ export async function logout(name?: string) {
     }
     if (!id || !ids.includes(id)) throw new Error(`nothing saved for ${id ?? "that"}${id === "anthropic" ? " (for the browser sign-in: ant auth logout)" : ""}`);
     if (id === "chatgpt") await revoke(io);
-    save((s) => { if (id === "chatgpt") delete s.chatgpt; else delete s.keys[id]; if (s.model?.startsWith(`${id}/`)) delete s.model; });
+    save((s) => { if (id === "chatgpt") delete s.chatgpt; else delete s.keys[id]; });
+    if (settings().model?.startsWith(`${id}/`)) saveSettings((s) => { delete s.model; delete s.effort; });
     io.say(`Removed the ${label(id)}.`);
   } finally {
     io.close();
@@ -202,8 +190,8 @@ async function openrouter(io: Prompt): Promise<string> {
 
 // Sign in with ChatGPT, as OpenAI documents it for open-source apps
 // (https://developers.openai.com/siwc/token-sharing-open-source). The first sign-in on a machine registers ch:
-// OpenAI gives back a client id, which later sign-ins and refreshes use. Returns the models the plan offers.
-async function chatgptSignIn(io: Prompt): Promise<string[]> {
+// OpenAI gives back a client id, which later sign-ins and refreshes use.
+async function chatgptSignIn(io: Prompt) {
   const s = read(), host = s.chatgptHost ?? `urn:uuid:${crypto.randomUUID()}`, known = s.chatgptClient;
   const state = crypto.randomBytes(16).toString("hex"), nonce = crypto.randomBytes(16).toString("hex");
   const { q, callback, verifier } = await browserSignIn(io, (redirect_uri, code_challenge) =>
@@ -225,13 +213,6 @@ async function chatgptSignIn(io: Prompt): Promise<string[]> {
       "allow it for a Business workspace). Log in with an API key instead, or try again and allow it.");
   }
   save((s) => { s.chatgpt = { ...tokens(t), email: id.email }; });
-  try {
-    const res = await fetch(`${OPENAI.api}/models`, { headers: { authorization: `Bearer ${t.access_token}` } });
-    const body: any = await res.json();
-    return (body.models ?? []).filter((m: any) => !m.visibility || m.visibility === "list").map((m: any) => m.slug).filter(Boolean);
-  } catch {
-    return [];
-  }
 }
 
 // The ChatGPT sign-in's access token for a request, refreshed when it's about to run out. One ch refreshes at a time
@@ -315,8 +296,8 @@ function open(url: string, io: Prompt) {
 }
 
 // Questions on the terminal, or on piped lines. A hidden answer isn't echoed.
-type Prompt = ReturnType<typeof prompt>;
-function prompt() {
+export type Prompt = ReturnType<typeof prompt>;
+export function prompt() {
   let muted = false;
   const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
   const rl = readline.createInterface({ input: process.stdin, output, terminal: !!process.stdin.isTTY });

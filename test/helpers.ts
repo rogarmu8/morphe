@@ -26,7 +26,7 @@ type Run = { home: string; cwd: string; env?: Record<string, string>; input?: st
 
 // The environment ch runs in: nothing from the developer's own settings or keys.
 function env({ home, env = {} }: Run) {
-  const clean = Object.entries(process.env).filter(([k]) => !/^(CH_|ANTHROPIC_|OPENAI_)/.test(k));
+  const clean = Object.entries(process.env).filter(([k]) => !/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k));
   return { ...Object.fromEntries(clean), HOME: home, ...env };
 }
 
