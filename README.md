@@ -33,8 +33,7 @@ strips the types of ch's own files itself when it's installed there, with the sa
 
 ch runs on Linux, macOS and Windows. On Windows, commands run in Git Bash, so install
 [Git for Windows](https://git-scm.com/downloads/win) first; ch finds its `bash.exe` (`CH_BASH` points at another
-one). One difference there: Windows has no process groups, so a job a command leaves running in the background
-(`nohup server &`) isn't stopped when ch exits. Under WSL, ch is on Linux.
+one). Under WSL, ch is on Linux.
 
 To work on ch itself, use a clone instead: `git clone https://github.com/rogarmu8/ch.git && cd ch && npm install &&
 npm link`. `ch` then runs the clone, so your edits take effect at once.
@@ -180,8 +179,7 @@ What you can count on:
   died is taken over.
 - **Stopping is clean.** Ctrl-C stops the running command, with everything it started, and ends the turn; a reply
   still streaming in is dropped, not kept half-written. When ch exits or is stopped, its commands go with it, and so
-  do the jobs they left running in the background (a server the model started doesn't keep its port; not on
-  Windows, see [Install](#install)). When the
+  do the jobs they left running in the background (a server the model started doesn't keep its port). When the
   session continues, the calls that never finished get a result saying so (the API requires one).
 - **Cut-off replies don't run.** A reply that hit the output limit may end in a half-written command, so none of its
   calls run, and the model is told why.

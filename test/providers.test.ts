@@ -5,9 +5,9 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import type { Message, Request } from "../src/connector.ts";
-import { tmp } from "./helpers.ts";
+import { setHome, tmp } from "./helpers.ts";
 
-process.env.HOME = tmp("home");
+setHome(tmp("home"));
 for (const k of Object.keys(process.env)) if (/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k)) delete process.env[k];
 const { Rejected } = await import("../src/connector.ts");
 const { default: anthropic } = await import("../src/providers/anthropic.ts");

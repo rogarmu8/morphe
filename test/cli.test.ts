@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { codeHash, projectDirs, projectRoot } from "../src/trust.ts";
-import { alive, ch, home, pidOf, posixOnly, readJson, sessionFile, sessions, start, tmp, until, write } from "./helpers.ts";
+import { alive, ch, home, pidOf, posixOnly, readJson, sessionFile, sessions, setHome, start, tmp, until, write } from "./helpers.ts";
 
 const echo = { CH_MODEL: "fake/echo" };
 const userTexts = (h: string, id: string) =>
@@ -123,7 +123,7 @@ test("one ch per session; ending ch stops its command and releases the session",
   assert.equal(resumed.content[1].text, "again");
 });
 
-test("a job a command left running in the background is stopped when ch exits", posixOnly, async () => {
+test("a job a command left running in the background is stopped when ch exits", async () => {
   const cwd = tmp();
   const run = ch(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: `fake/bash:nohup sleep 300 > /dev/null 2>&1 & echo ${pidOf("$!")} > pid` } });
   assert.equal(run.code, 0);
@@ -181,10 +181,9 @@ test("the project is the git repository ch runs in (from any folder in it), but 
   assert.deepEqual(projectDirs(repo, path.join(repo, "a", "b")), [repo, path.join(repo, "a"), path.join(repo, "a", "b")]);
   const plain = tmp();
   assert.equal(projectRoot(plain), plain);
-  const h = write(tmp(), { ".git/HEAD": "", "p/f": "" }), saved = process.env.HOME;
-  process.env.HOME = h;
+  const h = write(tmp(), { ".git/HEAD": "", "p/f": "" }), restore = setHome(h);
   try { assert.equal(projectRoot(path.join(h, "p")), path.join(h, "p"), "a dotfiles repository in HOME isn't a project"); }
-  finally { process.env.HOME = saved; }
+  finally { restore(); }
 });
 
 test("in a folder below the project's root, ch uses the root's .ch and trust, and AGENTS.md and skills from there down", () => {

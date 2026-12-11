@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Connector, Message, Reply, Request } from "../src/connector.ts";
 import type { Agent } from "../src/loop.ts";
-import { alive, pidOf, tmp, until } from "./helpers.ts";
+import { alive, pidOf, setHome, tmp, until } from "./helpers.ts";
 
-process.env.HOME = tmp("home"); // before ch's files read it
+setHome(tmp("home")); // before ch's files read it
 const { Context } = await import("../src/context.ts");
 const { Rejected } = await import("../src/connector.ts");
 const { ask } = await import("../src/loop.ts");
@@ -196,8 +197,8 @@ test("Ctrl-C while a reply streams in: what came before it is dropped, not taken
 test("ch's keys and tokens are cut out of tool output, from the environment or saved by ch login", async () => {
   const env = "sk-env-0123456789abcdef", saved = "sk-saved-0123456789abcdef", token = "chatgpt-access-0123456789";
   process.env.DEEPSEEK_API_KEY = env;
-  fs.mkdirSync(path.join(process.env.HOME!, ".ch"), { recursive: true });
-  fs.writeFileSync(path.join(process.env.HOME!, ".ch", "auth.json"),
+  fs.mkdirSync(path.join(os.homedir(), ".ch"), { recursive: true });
+  fs.writeFileSync(path.join(os.homedir(), ".ch", "auth.json"),
     JSON.stringify({ keys: { openrouter: saved, x: "short" }, chatgpt: { access: token, refresh: "", expires: 0 } }));
   try {
     const s = scripted();
@@ -209,7 +210,7 @@ test("ch's keys and tokens are cut out of tool output, from the environment or s
     if (process.platform !== "win32") assert.equal(fs.statSync(path.dirname(s.agent.ctx.session.dir)).mode & 0o777, 0o700);
   } finally {
     delete process.env.DEEPSEEK_API_KEY;
-    fs.rmSync(path.join(process.env.HOME!, ".ch", "auth.json"));
+    fs.rmSync(path.join(os.homedir(), ".ch", "auth.json"));
   }
 });
 
