@@ -48,6 +48,8 @@ It asks which provider (Anthropic, OpenAI, OpenRouter or DeepSeek), then how: in
 it lists that provider's models to pick one, and its thinking level. Everything is a numbered list. See
 [Log in](#log-in).
 
+Or just run `ch` and type `/login` there: the same questions, at ch's prompt.
+
 ## Run
 
 ```bash
@@ -62,6 +64,19 @@ git diff | ch -p                    # headless, with the message on stdin
 ch login                            # log in to a model provider
 ch model                            # pick the model and its thinking level
 ```
+
+In a session, a line that starts with `/` is a command for ch, not a message for the model (Tab completes them):
+
+| Command | |
+|---|---|
+| `/login [provider]` | log in, as `ch login` does; the model you pick is used from the next message on |
+| `/logout [provider]` | as `ch logout` |
+| `/model [<provider>/<model> [level]]` | pick the model and its thinking level, as `ch model` does, for the rest of the session |
+| `/help` (or just `/`) | list the commands |
+| `/exit` | leave ch (or Ctrl-D) |
+| `/skill:<name> [request]` | load a skill (see [Skills](#skills-and-agentsmd)) |
+
+Ctrl-C while a command waits for an answer cancels it.
 
 Headless runs exit with `0` (done), `1` (error), `2` (bad setup: an unknown option, a missing session, an untrusted
 project), `3` (the model declined) or `130` (interrupted).

@@ -17,7 +17,7 @@ export class Context {
   private added = 0; // characters appended since the last model call, for estimate()
   private tick = Date.now();
 
-  readonly window: number; // the model's context window, in tokens
+  window: number; // the model's context window, in tokens (it changes with the model: /model)
 
   // open: a session id, "latest" (the newest session in `cwd`), or undefined for a new session.
   constructor(cwd: string, open: string | undefined, window: number) {

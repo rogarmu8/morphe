@@ -3,10 +3,14 @@
 // interface, replace this file: ask() in loop.ts is the whole agent.
 import type { EventEmitter } from "node:events";
 import readline from "node:readline";
+import { Writable } from "node:stream";
+import { handOver, login, logout, type Prompt } from "./auth.ts";
+import * as config from "./config.ts";
 import { MODEL, WINDOW } from "./config.ts";
 import { connect, type Connector } from "./connector.ts";
 import { Context } from "./context.ts";
 import { ask, type Agent, type UI } from "./loop.ts";
+import { model as pickModel } from "./models.ts";
 import { active } from "./overrides.ts";
 import { systemPrompt } from "./prompt.ts";
 import { findSkills } from "./skills.ts";
@@ -33,7 +37,8 @@ export async function run(opts: Options) {
 
   let model: Connector, ctx: Context;
   try {
-    model = await connect(MODEL);
+    // In a session, a model that can't be loaded isn't the end: /model picks another.
+    model = await connect(MODEL).catch((e) => (opts.headless ? Promise.reject(e) : unusable(MODEL, e)));
     ctx = new Context(process.cwd(), opts.session, WINDOW ?? model.window);
   } catch (e: any) {
     console.error(`[ch] ${e.message}`);
@@ -68,10 +73,57 @@ export async function run(opts: Options) {
   out.write(dim(`ch · ${model.name} · ${skills.length} skill${skills.length === 1 ? "" : "s"}` +
     `${overrides.length ? ` · overrides: ${overrides.join(", ")}` : ""}\n` +
     `${ctx.session.fresh ? "new session" : `continuing "${ctx.meta.title.slice(0, 60)}"`} · ${ctx.session.dir}\n` +
-    `Ctrl-C interrupts, Ctrl-D exits, /skill:<name> loads a skill · ch -s picks a session\n`));
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: "> " });
+    `/ for commands (/login, /model, /help) · Ctrl-C interrupts, Ctrl-D exits · ch -s picks a session\n`));
+  // The output goes through `muted`, so a hidden answer (an API key for /login) isn't echoed.
+  let muted = false;
+  const output = Object.defineProperty(new Writable({
+    write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); },
+  }), "columns", { get: () => process.stdout.columns });
+  process.stdout.on("resize", () => output.emit("resize"));
+  const rl = readline.createInterface({ input: process.stdin, output, prompt: "> ", terminal: !!process.stdin.isTTY,
+    completer: (line: string) => complete(line, skills.map((s) => s.name)) });
   rl.on("SIGINT", () => (running ? interrupt() : exit(0)));
   const input = inputQueue(rl);
+
+  // The questions /login and /model ask, at ch's own prompt. Ctrl-C while one waits ends the command.
+  const io = (signal: AbortSignal): Prompt => ({
+    say: (line) => out.write(line + "\n"),
+    async ask(question, hidden = false, withdrawn) {
+      rl.setPrompt(question);
+      rl.prompt();
+      muted = hidden;
+      try {
+        const got = await input.next(withdrawn ? AbortSignal.any([signal, withdrawn]) : signal);
+        if (got === null) throw signal.aborted ? Object.assign(new Error("cancelled"), { name: "AbortError" }) : new Error("no answer");
+        return got.trim();
+      } finally {
+        if (hidden && process.stdin.isTTY) out.write("\n");
+        muted = false;
+        rl.setPrompt("> ");
+      }
+    },
+    handOver: (f) => handOver(f),
+    close() {},
+  });
+  // After /login, /logout or /model: the model the settings now name, from the next message on.
+  const reload = async () => {
+    (config as any).reloadModel?.(); // an older config.ts of yours may not have it
+    if (config.MODEL === agent.model.name) return;
+    agent.model = await connect(config.MODEL).catch((e) => unusable(config.MODEL, e));
+    ctx.window = WINDOW ?? agent.model.window;
+    ui.notice(`now using ${agent.model.name}`);
+  };
+  const commands: Record<string, Command> = {
+    login: { usage: "/login [provider]", about: "log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek",
+      run: async (a, io) => { await login(a[0], io); await reload(); } },
+    logout: { usage: "/logout [provider]", about: "remove a saved key, or end the ChatGPT sign-in (chatgpt)",
+      run: async (a, io) => { await logout(a[0], io); await reload(); } },
+    model: { usage: "/model [<provider>/<model> [level]]", about: "pick the model and its thinking level",
+      run: async (a, io) => { await pickModel(a[0], a[1], io); await reload(); } },
+    help: { usage: "/help", about: "list these commands", run: () => out.write(help(commands)) },
+    exit: { usage: "/exit", about: "leave ch (or Ctrl-D)", run: () => exit(0) },
+  };
+
   let text = opts.message;
   for (;;) {
     if (!text) {
@@ -82,6 +134,20 @@ export async function run(opts: Options) {
       text = got.trim();
       if (!text) continue;
       if (queued) out.write(`\n> ${text}\n`);
+    }
+    const command = text.match(/^\/(?!skill:)(\S*)[ \t]*(.*)$/); // one line: a paste that starts with / is a message
+    if (command) {
+      const [, name, rest] = command, c = commands[name === "quit" ? "exit" : name || "help"];
+      running = new AbortController();
+      try {
+        if (!c) ui.notice(`there is no command /${name}: /help lists them`);
+        else await c.run(rest.split(/\s+/).filter(Boolean), io(running.signal));
+      } catch (e: any) {
+        ui.notice(running.signal.aborted ? `/${name}: cancelled` : `/${name}: ${e.message}`);
+      }
+      running = null;
+      text = "";
+      continue;
     }
     running = new AbortController();
     try {
@@ -96,6 +162,27 @@ export async function run(opts: Options) {
   exit(0);
 }
 
+// A command typed at ch's prompt: /login, /model...
+type Command = { usage: string; about: string; run(args: string[], io: Prompt): unknown };
+
+const help = (commands: Record<string, Command>) =>
+  Object.values(commands).map((c) => `  ${c.usage.padEnd(36)} ${c.about}\n`).join("") +
+  `  ${"/skill:<name> [request]".padEnd(36)} load a skill, then send the request\n`;
+
+// Tab completion of the commands and skills.
+export function complete(line: string, skills: string[]): [string[], string] {
+  if (!line.startsWith("/") || /\s/.test(line)) return [[], line];
+  const all = [...["login", "logout", "model", "help", "exit"].map((c) => `/${c}`), ...skills.map((s) => `/skill:${s}`)];
+  const hits = all.filter((c) => c.startsWith(line));
+  return [hits.length ? hits : all, line];
+}
+
+// A model that couldn't be loaded: every message says why, until /model picks another.
+const unusable = (name: string, e: Error): Connector => ({
+  name, window: 200_000,
+  call: async () => { throw new Error(`${name} can't be used: ${e.message} (/model picks another, /login logs in)`); },
+});
+
 // Lines typed while ch is busy wait for their turn, and lines that arrive together (a paste) make one message.
 export function inputQueue(rl: EventEmitter, quietMs = 50) {
   const lines: string[] = [];
@@ -105,8 +192,16 @@ export function inputQueue(rl: EventEmitter, quietMs = 50) {
   return {
     pending: () => lines.length > 0,
     // Everything typed so far, once no new line has come for quietMs; null once the input has ended.
-    async next(): Promise<string | null> {
-      while (!lines.length && !closed) await new Promise<void>((r) => (wake = r));
+    // An aborted signal gives null too, and leaves what was typed for the next call.
+    async next(signal?: AbortSignal): Promise<string | null> {
+      const stop = () => wake();
+      signal?.addEventListener("abort", stop, { once: true });
+      try {
+        while (!lines.length && !closed && !signal?.aborted) await new Promise<void>((r) => (wake = r));
+      } finally {
+        signal?.removeEventListener("abort", stop);
+      }
+      if (signal?.aborted) return null;
       for (let seen = -1; seen !== lines.length && !closed;) {
         seen = lines.length;
         await new Promise((r) => setTimeout(r, quietMs));
