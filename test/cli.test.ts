@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { codeHash, projectDirs, projectRoot } from "../src/trust.ts";
-import { alive, ch, home, readJson, sessionFile, sessions, start, tmp, until, write } from "./helpers.ts";
+import { alive, ch, home, pidOf, posixOnly, readJson, sessionFile, sessions, start, tmp, until, write } from "./helpers.ts";
 
 const echo = { CH_MODEL: "fake/echo" };
 const userTexts = (h: string, id: string) =>
@@ -70,7 +70,7 @@ test("-c continues the last session in this folder", () => {
 test("a session runs in its own folder, wherever ch is started", () => {
   const h = home(), project = tmp();
   ch(["-p", "first"], { home: h, cwd: project, env: echo });
-  const r = ch(["--session", sessions(h)[0], "-p", "where?"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/bash:pwd" } });
+  const r = ch(["--session", sessions(h)[0], "-p", "where?"], { home: h, cwd: tmp(), env: { CH_MODEL: `fake/bash:"${process.execPath}" -p "process.cwd()"` } });
   assert.equal(r.out.split("\n")[0], project);
 });
 
@@ -99,11 +99,11 @@ test("lines that arrive together (a paste) are one message", () => {
   assert.deepEqual(userTexts(h, sessions(h)[0]), ["line one\nline two"]);
 });
 
-test("one ch per session; ending ch stops its command and releases the session", async () => {
+test("one ch per session; ending ch stops its command and releases the session", posixOnly, async () => {
   const h = home(), cwd = tmp();
   ch(["-p", "first"], { home: h, cwd, env: echo });
   const id = sessions(h)[0];
-  const first = start(["--session", id, "-p", "go"], { home: h, cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  const first = start(["--session", id, "-p", "go"], { home: h, cwd, env: { CH_MODEL: `fake/bash:echo ${pidOf("$$")} > pid; sleep 30` } });
   await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
   const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
 
@@ -123,9 +123,18 @@ test("one ch per session; ending ch stops its command and releases the session",
   assert.equal(resumed.content[1].text, "again");
 });
 
-test("Ctrl-C in headless mode stops the command, and ch exits with 130", async () => {
+test("a job a command left running in the background is stopped when ch exits", posixOnly, async () => {
   const cwd = tmp();
-  const run = start(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  const run = ch(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: `fake/bash:nohup sleep 300 > /dev/null 2>&1 & echo ${pidOf("$!")} > pid` } });
+  assert.equal(run.code, 0);
+  const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
+  assert.ok(pid > 0);
+  await until(() => !alive(pid));
+});
+
+test("Ctrl-C in headless mode stops the command, and ch exits with 130", posixOnly, async () => {
+  const cwd = tmp();
+  const run = start(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: `fake/bash:echo ${pidOf("$$")} > pid; sleep 30` } });
   await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
   const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
   run.child.kill("SIGINT");

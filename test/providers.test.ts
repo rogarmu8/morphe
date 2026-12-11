@@ -220,6 +220,22 @@ test("openai: a reply cut off mid-call is max_tokens, so the call won't run", as
   }
 });
 
+test("openai: a stream that ends without a finish_reason is an error to retry, not a reply", async () => {
+  const cut = (d: object) => sse([`data: ${JSON.stringify(delta(d))}\n\n`]); // no finish_reason, no [DONE]
+  const server = await openaiApi([cut({ content: "The fix is to chan" }),
+    cut({ tool_calls: [{ index: 0, id: "a", function: { name: "bash", arguments: '{"command": "rm -rf build && ' } }] })]);
+  try {
+    const model = openai("m");
+    for (let i = 0; i < 2; i++) {
+      const e = await model.call(request(hi)).then(() => null, (e) => e);
+      assert.ok(e && !(e instanceof Rejected));
+      assert.match(e.message, /connection ended before the reply was complete/);
+    }
+  } finally {
+    server.close();
+  }
+});
+
 test("openai: what's sent back, and a 400 is Rejected", async () => {
   const server = await openaiApi([chunks(delta({ content: "ok" }, "stop")), json({ error: { message: "bad" } }, 400)]);
   try {

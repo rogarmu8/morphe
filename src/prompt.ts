@@ -25,9 +25,9 @@ tools you call, and appends their results. Nothing else is decided for you. How 
 your context are yours to manage; do the work as efficiently and accurately as you can. Today is \
 ${new Date().toLocaleDateString("sv-SE")}.
 
-Tool: bash. Commands run on ${os.type() === "Darwin" ? "macOS" : os.type()}, in ${cwd}, as the user, with no sandbox, \
+Tool: bash. Commands run on ${{ Darwin: "macOS", Windows_NT: "Windows, in Git Bash" }[os.type()] ?? os.type()}, in ${cwd}, as the user, with no sandbox, \
 no terminal and no input. timeout_s defaults to ${DEFAULT_TIMEOUT_S}; for a job that should keep running, start it detached with its output in a file \
-(nohup CMD > LOG 2>&1 &) and read the file later. An output longer than ${MAX_OUTPUT} bytes is cut in the middle; the \
+(nohup CMD > LOG 2>&1 &) and read the file later${os.type() === "Windows_NT" ? "" : "; it is stopped when ch exits"}. An output longer than ${MAX_OUTPUT} bytes is cut in the middle; the \
 full output is in the file the result names.
 
 Your context is stored in ${transcriptPath}: a JSON array of {"role": "user"|"assistant", "content": [parts]}, where \

@@ -48,6 +48,8 @@ function save(change: (s: Store) => void) {
 }
 
 export const stored = (provider: string): string | undefined => read().keys[provider];
+// Everything secret `ch login` saved: the keys and the ChatGPT sign-in's tokens (loop.ts keeps them out of the context).
+export const savedSecrets = (): string[] => { const s = read(); return [...Object.values(s.keys), s.chatgpt?.access ?? "", s.chatgpt?.refresh ?? ""]; };
 export const chatgptSignedIn = () => !!read().chatgpt;
 
 export async function login(name?: string) {

@@ -2,7 +2,8 @@
 // replies without calling a tool. Also the last resort: when the context no longer fits, it's replaced by a summary.
 // Everything shown to the user goes through UI, so another interface (a web server, an editor, a test) can drive it.
 import path from "node:path";
-import { COMPACT_AT } from "./config.ts";
+import { savedSecrets } from "./auth.ts";
+import { COMPACT_AT, HIDDEN_ENV } from "./config.ts";
 import { type Connector, type Message, type Part, Rejected, type Reply } from "./connector.ts";
 import type { Context } from "./context.ts";
 import { expandSkillCommand, type Skill } from "./skills.ts";
@@ -47,6 +48,8 @@ export async function ask(agent: Agent, input: string, signal: AbortSignal): Pro
       if (ctx.restore(e.message)) continue; // the model's edit broke the conversation: undo it and try again
       throw e;
     }
+    // A connector may return what had come before Ctrl-C rather than throw: that partial reply is left out.
+    if (signal.aborted) return INTERRUPTED;
     ctx.accepted();
     const calls = reply.content.filter((p) => p.type === "tool_call");
     const text = reply.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
@@ -91,8 +94,16 @@ function finish(ctx: Context, ui: UI, outcome: Outcome): Outcome {
 // Runs one tool call. A tool that fails doesn't end the turn: the model gets the error as the result.
 async function run(call: Extract<Part, { type: "tool_call" }>, outFile: string, cwd: string, signal: AbortSignal) {
   if (!Object.hasOwn(tools, call.name)) return `[ch] there is no tool named ${call.name}`;
-  try { return await tools[call.name].run(call.input, { cwd, outFile, signal }); }
-  catch (e: any) { return `[ch] ${call.name} failed: ${e?.message ?? e}`; }
+  try { return hideSecrets(await tools[call.name].run(call.input, { cwd, outFile, signal })); }
+  catch (e: any) { return hideSecrets(`[ch] ${call.name} failed: ${e?.message ?? e}`); }
+}
+
+// ch's own keys and tokens are cut out of every tool's output, wherever they turn up (a test that prints its
+// environment, `ps eww`, `cat ~/.ch/auth.json`), before it reaches the transcript, the record and the provider. That
+// catches accidents, not a command set on getting them (one that encodes them first, say): see the README.
+function hideSecrets(output: string) {
+  const secrets = [...HIDDEN_ENV.map((name) => process.env[name] ?? ""), ...savedSecrets()].filter((s) => s.length >= 8);
+  return secrets.reduce((text, secret) => text.replaceAll(secret, "[ch: secret hidden]"), output);
 }
 
 // The APIs want user and assistant messages to alternate, but a turn that ended early (an error, Ctrl-C, a refusal)

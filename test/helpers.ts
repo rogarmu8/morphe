@@ -48,6 +48,13 @@ export async function until(ok: () => boolean, ms = 10_000) {
     if (Date.now() > end) throw new Error("timed out waiting");
 }
 
+// A shell variable holding a pid ($$, $!) as the pid Node sees: Git Bash's own pids aren't Windows', and its /proc
+// says which Windows pid each one is.
+export const pidOf = (variable: string) => `$(cat /proc/${variable}/winpid 2>/dev/null || echo ${variable})`;
+
+// Tests of POSIX signals and process groups, which Windows doesn't have.
+export const posixOnly = { skip: process.platform === "win32" && "no POSIX signals or process groups on Windows" };
+
 export function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
