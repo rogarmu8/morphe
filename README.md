@@ -1,0 +1,412 @@
+# ch — coding harness
+
+A tiny, model-agnostic coding agent harness in TypeScript, inspired by [FreeHand](https://github.com/microsoft/FreeHand)
+and [pi](https://github.com/earendil-works/pi). Under 1,000 lines of code (about 1,200 with comments), no build step.
+
+**Give the model a shell, its own context, and a meter, and let it decide everything else.**
+
+**Then make it yours, for all your projects or for one:** a file in `~/.ch/` or in a project's `.ch/` with the same
+name as one of ch's files (`tools.ts`, `prompt.ts`, `loop.ts`, `context.ts`...) replaces it. You can extend ch's
+version or rewrite it. There's no plugin API to learn: the extension points are the files themselves. See
+[Overrides](#overrides).
+
+| Decision | Typical harness | ch |
+|---|---|---|
+| How to approach the task | rules and workflows in a long system prompt | a short prompt that only describes the runtime |
+| What tools to use | dozens of preset tools | one `bash` tool |
+| How long a command runs | fixed timeouts | the model sets `timeout_s`, or runs jobs detached |
+| What stays in context | auto-compaction at a threshold | the model edits its own `transcript.json` |
+| Specialized know-how | baked into the prompt | skills: listed by name, read by the model when it wants |
+| Your own behavior | plugin APIs, hooks, config | `~/.ch/` (yours) and `.ch/` (a project's) replace ch's files |
+
+## Install
+
+You need Node 22.18 or later (`node -v`), which runs the `.ts` files directly: there's no build step. Then:
+
+```bash
+git clone https://github.com/rogarmu8/ch.git ~/ch
+cd ~/ch
+npm install --omit=dev              # the two provider SDKs
+npm link                            # puts `ch` on your PATH (may need sudo, depending on where Node is installed)
+ch --help
+```
+
+Install from a clone, as above: Node won't run TypeScript from inside a `node_modules` folder, so `npm install -g`
+from the registry or a git URL can't work. To update, `git pull` in the clone; `npm link` points at it, so there's
+nothing to reinstall. To uninstall, `npm unlink -g ch` and delete the clone.
+
+Then give it a model (see [Models](#models)), for example:
+
+```bash
+ant auth login                      # Claude, the default; or set ANTHROPIC_API_KEY
+# or
+export CH_MODEL=openai/deepseek-flash CH_BASE_URL=https://api.deepseek.com CH_API_KEY=... CH_WINDOW=1048576
+```
+
+## Run
+
+```bash
+cd your/project
+ch                                  # interactive; Ctrl-C interrupts a turn, Ctrl-D exits
+ch "fix the failing test"           # interactive, with a first message
+ch -c                               # continue the last session in this folder
+ch -s                               # list every session, and pick one by number
+ch --session <id>                   # continue a session by its id
+ch -p "fix the failing test"        # headless: the work on stderr, the final reply on stdout
+git diff | ch -p                    # headless, with the message on stdin
+```
+
+Headless runs exit with `0` (done), `1` (error), `2` (bad setup: an unknown option, a missing session, an untrusted
+project), `3` (the model declined) or `130` (interrupted).
+
+### Models
+
+`CH_MODEL=<provider>/<model id>` picks the model:
+
+```bash
+# Anthropic (the default: anthropic/claude-opus-5-5). Sign in with `ant auth login`, or set ANTHROPIC_API_KEY.
+ch
+
+# OpenAI
+OPENAI_API_KEY=... CH_MODEL=openai/<model> ch
+
+# Anything that speaks OpenAI Chat Completions: OpenRouter, Ollama, llama.cpp, vLLM, DeepSeek, Groq...
+CH_MODEL=openai/qwen3-coder CH_BASE_URL=http://localhost:11434/v1 CH_WINDOW=262144 ch
+CH_MODEL=openai/meta-llama/llama-4 CH_BASE_URL=https://openrouter.ai/api/v1 CH_API_KEY=... ch
+```
+
+For Claude models, ch asks the Models API for the context window, the output limit, and whether the model takes
+adaptive thinking and an effort level, so older models get only what they support. Other providers don't say, so ch
+assumes a 128K window: set `CH_WINDOW` for yours.
+
+Other settings: `CH_EFFORT` (`low` to `max`; Anthropic defaults to `high`, other providers get nothing unless set),
+`CH_WINDOW` (the context window in tokens: shown in the meter, and used for the last-resort summary),
+`CH_COMPACT_AT` (the share of the window that triggers that summary, default `0.95`), `CH_TRUST=1` (see
+[Trust](#trust)). Defaults that aren't environment variables live in `config.ts`, which you can replace like any file.
+
+> **No sandbox.** Commands run as you, with your files, network and credentials, and nothing asks first. Only the
+> API key variables ch uses are removed from their environment (`HIDDEN_ENV` in `config.ts`). That keeps them out of
+> logs and test runs by accident; it doesn't hide them from a command that goes looking (they're in ch's own
+> process). It also means a `ch -p` the model starts finds no key, unless you signed in with `ant auth login`. Use a
+> container or VM for code you don't trust.
+
+## How it works
+
+```
+main.ts ──► sessions.ts   (-s) pick a session; ch moves to its folder
+   ├──► trust.ts        the project's root; may its AGENTS.md, .agents/ and .ch/ be used?
+   ├──► overrides.ts    puts ~/.ch/ and .ch/ files in place of ch's
+   └──► cli.ts ──► loop.ts ──► connector.ts ──► providers/anthropic.ts   one streamed request, translated
+                      │                      └► providers/openai.ts       to and from ch's message format
+                      ├──────► tools.ts       runs the tool calls (bash)
+                      └──────► context.ts     transcript.json + meter; adopts the model's edits
+                                  └──► sessions.ts   where sessions live, the lock, the permanent record
+       prompt.ts + skills.ts ──► the system prompt
+```
+
+1. `loop.ts` sends the transcript to the model through a **connector**.
+2. For each tool call, it runs the tool and appends the result, followed by a **meter line**:
+   `[ch] turn 4 | context 18,210 / 1,000,000 tokens | in 61,200 (cached 52,000) out 3,100 | 1.2 min`.
+3. It writes `~/.ch/sessions/<id>/transcript.json`. Before the next call, if that file changed (the model edited it
+   with bash, or you did), **the edited version is what gets sent**. If the edit isn't a valid transcript, or the API
+   rejects it, ch puts the previous version back and tells the model why.
+4. A reply without a tool call ends the turn.
+
+The transcript is in ch's own format, so it doesn't depend on any provider. You can switch `CH_MODEL` and continue a
+session with another model. Thinking blocks are kept with their provider's raw data and replayed only to that
+provider.
+
+What you can count on:
+
+- **Nothing half-written.** Files are written whole (a temporary file, then a rename). A transcript that doesn't parse
+  is never overwritten: ch refuses to open it and says so.
+- **One ch per session.** A second ch on the same session is refused while the first runs; a lock left by a ch that
+  died is taken over.
+- **Stopping is clean.** Ctrl-C stops the running command, with everything it started, and ends the turn. If ch itself
+  is stopped, its commands go with it, and when the session continues, the calls that never finished get a result
+  saying so (the API requires one).
+- **Cut-off replies don't run.** A reply that hit the output limit may end in a half-written command, so none of its
+  calls run, and the model is told why.
+- **A turn that ends early doesn't break the next one.** After an error, Ctrl-C or a refusal, the transcript ends with
+  a user message. APIs reject two user messages in a row, so ch sends messages of the same role in a row as one.
+- **Network trouble is waited out.** A lost connection, a timeout or an overloaded server is retried by the SDK, and
+  past that ch tries again five more times over about a minute before the turn ends with the error.
+- **Refused and empty replies stay out.** A refusal's partial reply (which may end in a cut-off command) is left out of
+  the transcript, so it isn't sent again. An empty reply is left out too, and the model is asked again. The record
+  keeps both.
+- **Long outputs stay out of the way.** The model sees the first and last 15,000 bytes, and the file named in the
+  result holds the rest. ch reads only those parts, so a command that prints gigabytes doesn't fill its memory.
+
+## Sessions
+
+```
+~/.ch/sessions/<id>/transcript.json   the context: what the next model call sends, and what the model edits
+~/.ch/sessions/<id>/meta.json         the project folder, the title, the meter
+~/.ch/sessions/<id>/out/              the full output of every command
+~/.ch/sessions/<id>/lock              the pid of the ch that has the session open
+~/.ch/records/<id>.jsonl              the permanent record
+```
+
+**The transcript is the model's; the record is yours.** When the model trims its context, what it removed is gone
+from the transcript, but not from the record. That's an append-only log of every message, every edit the model made
+(as the smallest change: which messages it replaced, and with what), every restore and every summary, one JSON event
+per line. It's kept outside the session folder so it doesn't become context the model has to manage. Use it to debug,
+audit or replay a session:
+
+```bash
+jq -c '{at, type}' ~/.ch/records/<id>.jsonl
+```
+
+**The last resort.** ch never compacts on a schedule: keeping the context small is the model's job, and the meter
+shows it the size. Only when the next request would no longer fit (its estimated size passes `CH_COMPACT_AT` of the
+window, or the API answers that it's too long) does ch ask the model for a summary of the whole conversation and
+replace the transcript with it. The model writes the summary, so it decides what matters, and the full conversation
+stays in the record. The conversation goes to the model as text, without thinking or images and with long command
+outputs cut, and it's cut in the middle to about half the window (or less, if that's still too long), so the request
+for the summary always fits. If three summaries in one turn can't make it fit, ch stops with an error instead of
+looping.
+
+**Finding sessions.** `ch -c` continues the newest session in the current folder. `ch -s` lists every session from
+every project (when, where, and its first message), newest last and numbered from it, so `1` is the one you used last;
+type a number to open it. A session always runs in its own project folder, with that project's overrides and skills,
+wherever you open it from. A session nothing was said in leaves nothing behind.
+
+## Overrides
+
+This is what makes ch different from other harnesses. ch's files are its extension points: **a file with the same
+name as one of ch's replaces it.** There are two places for them:
+
+```
+~/                              yours, for every project
+├── .agents/
+│   ├── AGENTS.md               your instructions for the model
+│   └── skills/                 your skills
+└── .ch/                        your version of the harness
+    ├── tools.ts                replaces ch's tools.ts
+    └── providers/gateway.ts    adds a provider: CH_MODEL=gateway/<model>
+
+your-project/                   the project's, for whoever runs ch in it
+├── AGENTS.md                   project instructions for the model
+├── .agents/skills/             project skills
+└── .ch/                        the project's version of the harness
+    ├── prompt.ts               replaces the prompt (yours, if you have one; else ch's)
+    └── tools.ts                replaces the tools (yours, if you have them; else ch's)
+```
+
+The topmost version wins: the project's, then yours, then ch's own. Commit a project's `.ch/` and the whole team gets
+the same agent, reviewed like any other code. Keep `~/.ch/` in your dotfiles and you get your agent everywhere.
+`.agents/` holds what the model reads, and other agents can share it; `.ch/` only configures the harness.
+
+These files can be replaced: `tools.ts`, `prompt.ts`, `loop.ts`, `context.ts`, `skills.ts`, `config.ts`, `cli.ts`
+and `providers/*.ts`. Not `connector.ts` (the contract every file relies on), `sessions.ts` (shared by all projects)
+or `main.ts`, `overrides.ts` and `trust.ts` (they decide what gets loaded). ch's banner lists the overrides in use.
+
+### Extend or replace
+
+**Extend: import the version you're replacing and change one piece.** In an override, `ch/<file>` means the version
+beneath it: in a project's `.ch/`, that's yours if you have one, else ch's; in `~/.ch/`, it's ch's. So overrides stack,
+and your file stays small and keeps working when ch is upgraded.
+
+```ts
+// ~/.ch/tools.ts: in every project, refuse to push to main
+import { tools as base, type Tool } from "ch/tools.ts";
+
+const bash: Tool = {
+  ...base.bash,
+  run: (input, ctx) => /git push\b.*\bmain\b/.test(input?.command ?? "")
+    ? Promise.resolve("[refused] pushing to main isn't allowed; push a branch") : base.bash.run(input, ctx),
+};
+export const tools: Record<string, Tool> = { ...base, bash };
+```
+
+```ts
+// your-project/.ch/tools.ts: a tool for this project, on top of yours
+import { tools as base, type Tool } from "ch/tools.ts";
+
+const migrate: Tool = {
+  spec: { name: "migrate", description: "Run the database migrations against the dev database.",
+    parameters: { type: "object", properties: {} } },
+  run: async () => { /* credentials stay here, out of the model's context */ return "ok"; },
+};
+export const tools: Record<string, Tool> = { ...base, migrate };
+```
+
+```ts
+// your-project/.ch/prompt.ts: the prompt, plus a line
+import { systemPrompt as base, type PromptInput } from "ch/prompt.ts";
+
+export const systemPrompt = (input: PromptInput) =>
+  base(input) + "\n\nThis is a monorepo; `just test <package>` runs one package's tests.";
+```
+
+```ts
+// ~/.ch/config.ts: different defaults
+export * from "ch/config.ts";
+export const DEFAULT_TIMEOUT_S = 1800;
+```
+
+**Replace: copy ch's file and edit it.** Its relative imports keep working: `./config.ts` gets the topmost version,
+and a file your folder doesn't have, like `./connector.ts`, comes from ch.
+
+```bash
+cp $(dirname $(realpath $(which ch)))/context.ts ~/.ch/context.ts   # then edit it
+```
+
+A copy is yours to keep in sync: if a ch upgrade changes the interfaces around that file, the copy can break. Prefer
+extending unless you're really changing how the file works.
+
+### What to override for what
+
+| You want… | Override |
+|---|---|
+| conventions, commands, voice | nothing: `AGENTS.md` or `.agents/skills/` |
+| a hard rule, e.g. never touch `migrations/` | `tools.ts`: wrap `bash.run` and refuse matching commands |
+| tests to pass before the agent finishes | `loop.ts`: run them when the model replies, and send failures back instead of returning |
+| a tool with secrets the model mustn't see | `tools.ts` |
+| a different context policy (repo map, earlier trimming, your own summary) | `context.ts` (and `loop.ts` for when) |
+| a company gateway or local model | `providers/<name>.ts` |
+| different defaults | `config.ts` |
+| another interface: a web UI, an editor, a bot | `cli.ts` |
+
+### Trust
+
+The project is the git repository ch runs in, from its root or any folder below it; outside a repository, it's the
+folder ch runs in. (A repository in your home folder, for dotfiles, doesn't count.) The project's `.ch/` is in its
+root. `AGENTS.md` and `.agents/` are read in every folder from the root down to the one ch runs in, so a package in a
+monorepo can add its own.
+
+A project's files steer ch: `AGENTS.md` and `.agents/` instruct the model, and `.ch/` is code that runs as you. So the
+first time ch meets them in a project, it lists them and asks before using them. A yes is remembered (in
+`~/.ch/trusted.json`) along with a hash of everything in `.ch/`, so a `git pull` that changes the code there asks
+again. A no means ch runs without the project's own files, and asks again next time. A headless run can't ask: it
+stops, unless `CH_TRUST=1` is set (for CI, on code you've reviewed). Your own `~/.agents/` and `~/.ch/` never need
+trust.
+
+### Packages and types
+
+Overrides are ES modules, even under a `package.json` that says `"type": "commonjs"`. An override can import packages
+installed next to it (`~/.ch/node_modules`, or the project's `node_modules`), and falls back to ch's own
+(`@anthropic-ai/sdk`, `openai`). For types in your editor, and `tsc -p ~/.ch` to check your overrides, put this
+`tsconfig.json` next to them:
+
+```json
+{
+  "extends": "/path/to/ch/tsconfig.json",
+  "compilerOptions": {
+    "module": "preserve",
+    "paths": { "ch/*": ["/path/to/ch/src/*"] },
+    "typeRoots": ["/path/to/ch/node_modules/@types"]
+  },
+  "include": ["**/*.ts"]
+}
+```
+
+## Skills and AGENTS.md
+
+A skill is a folder with a `SKILL.md` ([Agent Skills](https://agentskills.io/specification) format, as in pi):
+
+```markdown
+---
+name: pdf-tools
+description: Extract text and tables from PDFs. Use when reading or converting PDF files.
+---
+
+Run scripts/extract.sh <file>. Read references/formats.md before converting.
+```
+
+Put skills in `~/.agents/skills/` (yours) or the project's `.agents/skills/` (in its root, or in any folder from there
+down to where ch runs). On a name clash, the project's wins over yours, and a deeper folder's over the root's.
+Folders can group them (`skills/team/review/SKILL.md`); a skill's own folders aren't searched for more. The system
+prompt lists each skill's name, description and path and nothing more. When a task matches a description, the model
+reads that `SKILL.md` with bash, which keeps the instructions out of context until they're needed.
+
+To use a skill yourself, start your message with `/skill:<name>`. As in pi, ch sends the skill's instructions (without
+the frontmatter), then the rest of your message:
+
+```
+> /skill:pdf-tools extract the tables from report.pdf
+```
+
+A skill whose frontmatter says `disable-model-invocation: true` is yours alone, as in pi and Claude Code: it isn't
+listed in the system prompt, so the model doesn't know it exists, and `/skill:` is the only way to use it. That's for
+workflows that should run only when you ask, like a release or a deploy.
+
+`AGENTS.md` files go at the end of the system prompt: yours (`~/.agents/AGENTS.md`), then the project's, from its root
+down to the folder ch runs in.
+
+## Files
+
+| File | What it is | Replaceable |
+|---|---|---|
+| `src/connector.ts` | **the model abstraction**: the message format, the `Connector` interface, `connect()` | no |
+| `src/providers/*.ts` | one connector per provider API | yes, and you can add more |
+| `src/context.ts` | **the context layer**: the transcript, edits, notes, the meter, the summary swap | yes |
+| `src/loop.ts` | the agent loop and the last-resort summary; display goes through a `UI` interface | yes |
+| `src/tools.ts` | the tools: `{ spec, run }` entries | yes |
+| `src/prompt.ts` | the system prompt (+ skills list, + `AGENTS.md`) | yes |
+| `src/skills.ts` | finds skills, expands `/skill:name` | yes |
+| `src/config.ts` | settings | yes |
+| `src/cli.ts` | the REPL, headless mode and terminal display | yes |
+| `src/sessions.ts` | where sessions live, the lock, the permanent record, `ch -s` | no: every project shares it |
+| `src/trust.ts` | finds the project's root, and asks before using the project's own files | no |
+| `src/overrides.ts` | the override layers | no |
+| `src/main.ts` | the entry point: the command line, `ch -s`, trust, overrides, then the CLI | no |
+
+### Adding a model connector
+
+A connector turns ch's messages into one API's request, and that API's response back into a `Reply`:
+
+```ts
+// ~/.ch/providers/mine.ts, or a project's .ch/providers/mine.ts
+// (in ch's own src/providers/, import from "../connector.ts" instead, like the others there)
+import { type Connector, Rejected } from "ch/connector.ts";
+
+export default async function mine(model: string): Promise<Connector> {
+  return {
+    name: `mine/${model}`,
+    window: 200_000, // the model's context window, in tokens
+    async call({ system, messages, tools, signal, onText, onThinking }) {
+      // 1. translate `messages` (text, image, thinking, tool_call, tool_result parts; user and assistant in turn,
+      //    user first) and `tools` (JSON Schema; none for the summary request, so leave the field out then)
+      // 2. call the API, passing the reply's text to onText as it comes (all at once is fine)
+      // 3. throw new Rejected(message) when the API rejects the request itself (HTTP 400 or 413), so ch can undo a
+      //    bad transcript edit, or summarize a context that no longer fits. Other errors: throw them as they are
+      //    (with the HTTP status in `status`, as the SDKs do), and ch retries the ones worth retrying.
+      return { model, content: [/* parts */], stop: "end", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } };
+    },
+  };
+}
+```
+
+No registration needed: `CH_MODEL=mine/<model>` loads `providers/mine.ts`. `providers/openai.ts` is a complete
+example in about 100 lines.
+
+### Adding a tool
+
+```ts
+// src/tools.ts, or extend it from ~/.ch/tools.ts (see Overrides)
+const now: Tool = {
+  spec: { name: "now", description: "Current time.", parameters: { type: "object", properties: {} } },
+  run: async () => new Date().toString(),
+};
+export const tools: Record<string, Tool> = { bash, now };
+```
+
+### Another interface
+
+`ask(agent, text, signal)` in `loop.ts` is the whole agent. Give it a different `UI` (callbacks for text, thinking,
+tool start and end, notices and the turn's end) to drive it from a web server, an editor or a test. To make it ch's
+interface, replace `cli.ts`: `main.ts` calls its `run(options)`.
+
+## Tests
+
+```bash
+npm test          # node's test runner: no API key needed, nothing leaves your machine
+npm run check     # tsc, types only
+```
+
+The tests run ch against a scripted model and against local stand-ins for both APIs. They cover the loop (edits,
+rejected and invalid edits, cut-off replies, summaries, refusals, Ctrl-C, unanswered calls, tool errors, timeouts,
+long outputs), sessions (`-c`, `--session`, locks, damaged transcripts, nothing left behind), the command line (exit
+statuses, stdin, pastes), overrides (both layers, stacking, fallbacks, trust) and both connectors (what they send
+for current and older models, fallback replies, rejections, servers that leave out call ids).

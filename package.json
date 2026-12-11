@@ -1,0 +1,26 @@
+{
+  "name": "ch",
+  "version": "0.1.0",
+  "description": "A tiny coding agent harness: one loop, one bash tool, a transcript the model edits, and every file overridable.",
+  "scripts": {
+    "start": "node --no-warnings src/main.ts",
+    "test": "node --no-warnings --test test/*.test.ts",
+    "check": "tsc"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "openai": "^7.72.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "type": "module",
+  "bin": {
+    "ch": "src/main.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

@@ -1,0 +1,225 @@
+// End to end: ch runs as a process, with a throwaway HOME and project, and the scripted model (fake-provider.ts).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { codeHash, projectDirs, projectRoot } from "../src/trust.ts";
+import { alive, ch, home, readJson, sessionFile, sessions, start, tmp, until, write } from "./helpers.ts";
+
+const echo = { CH_MODEL: "fake/echo" };
+const userTexts = (h: string, id: string) =>
+  readJson(sessionFile(h, id, "transcript.json")).filter((m: any) => m.role === "user").map((m: any) => m.content[0].text);
+
+test("headless: the reply goes to stdout, the session to ~/.ch", () => {
+  const h = home(), cwd = tmp();
+  const r = ch(["-p", "hello there"], { home: h, cwd, env: echo });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, "hello there\n");
+  const [id] = sessions(h);
+  const meta = readJson(sessionFile(h, id, "meta.json"));
+  assert.equal(meta.title, "hello there");
+  assert.equal(meta.cwd, cwd);
+  assert.ok(fs.existsSync(path.join(h, ".ch", "records", `${id}.jsonl`)));
+  assert.ok(!fs.existsSync(sessionFile(h, id, "lock")), "the lock is released");
+  assert.ok(!fs.readdirSync(sessionFile(h, id, "")).some((f) => f.endsWith(".tmp")));
+});
+
+test("bash runs commands, without ch's API keys", () => {
+  const r = ch(["-p", "go"], { home: home(), cwd: tmp(),
+    env: { CH_MODEL: "fake/bash:echo out; echo key=$ANTHROPIC_API_KEY", ANTHROPIC_API_KEY: "sk-secret" } });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^out\nkey=\n\n\[exit 0\]\n$/);
+});
+
+test("the command line: bad options and missing sessions stop ch with status 2", () => {
+  const run = { home: home(), cwd: tmp(), env: echo };
+  assert.equal(ch(["--nope"], run).code, 2);
+  assert.equal(ch(["--session"], run).code, 2);
+  assert.match(ch(["--session", "nope", "-p", "x"], run).err, /no session nope/);
+  assert.match(ch(["-p"], run).err, /-p needs a message/);
+  assert.match(ch(["-p", "x"], { ...run, env: { CH_MODEL: "nope/model" } }).err, /no provider "nope"/);
+  assert.match(ch(["--help"], run).out, /ch -s/);
+  assert.match(ch(["-s"], run).err, /ch -s needs a terminal/);
+});
+
+test("-p reads the message from stdin when there's none on the command line", () => {
+  const r = ch(["-p"], { home: home(), cwd: tmp(), env: echo, input: "from stdin\n" });
+  assert.equal(r.out, "from stdin\n");
+});
+
+test("-c continues the last session in this folder", () => {
+  const h = home(), run = { home: h, cwd: tmp(), env: echo };
+  assert.match(ch(["-c", "-p", "first"], run).err, /no earlier session in this folder/);
+  ch(["-c", "-p", "second"], run);
+  assert.equal(sessions(h).length, 1);
+  assert.deepEqual(userTexts(h, sessions(h)[0]), ["first", "second"]);
+});
+
+test("a session runs in its own folder, wherever ch is started", () => {
+  const h = home(), project = tmp();
+  ch(["-p", "first"], { home: h, cwd: project, env: echo });
+  const r = ch(["--session", sessions(h)[0], "-p", "where?"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/bash:pwd" } });
+  assert.equal(r.out.split("\n")[0], project);
+});
+
+test("a damaged transcript is refused, not wiped", () => {
+  const h = home(), cwd = tmp();
+  ch(["-p", "first"], { home: h, cwd, env: echo });
+  const id = sessions(h)[0], file = sessionFile(h, id, "transcript.json");
+  fs.writeFileSync(file, "[{ not json");
+  const r = ch(["--session", id, "-p", "x"], { home: h, cwd, env: echo });
+  assert.equal(r.code, 2);
+  assert.match(r.err, /is damaged/);
+  assert.equal(fs.readFileSync(file, "utf8"), "[{ not json");
+});
+
+test("a session nothing was said in leaves nothing behind", () => {
+  const h = home();
+  assert.equal(ch([], { home: h, cwd: tmp(), env: echo }).code, 0);
+  assert.deepEqual(sessions(h), []);
+});
+
+test("lines that arrive together (a paste) are one message", () => {
+  const h = home();
+  const r = ch([], { home: h, cwd: tmp(), env: echo, input: "line one\nline two\n" });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /line one\nline two/);
+  assert.deepEqual(userTexts(h, sessions(h)[0]), ["line one\nline two"]);
+});
+
+test("one ch per session; ending ch stops its command and releases the session", async () => {
+  const h = home(), cwd = tmp();
+  ch(["-p", "first"], { home: h, cwd, env: echo });
+  const id = sessions(h)[0];
+  const first = start(["--session", id, "-p", "go"], { home: h, cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
+  const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
+
+  const second = ch(["--session", id, "-p", "x"], { home: h, cwd, env: echo });
+  assert.equal(second.code, 2);
+  assert.match(second.err, /open in another ch/);
+
+  first.child.kill("SIGTERM");
+  assert.equal(await first.exited, 143);
+  await until(() => !alive(pid));
+  assert.ok(!fs.existsSync(sessionFile(h, id, "lock")));
+  assert.equal(ch(["--session", id, "-p", "again"], { home: h, cwd, env: echo }).code, 0);
+  // The command never answered: the next message starts with a result for it, as the API requires.
+  const resumed = readJson(sessionFile(h, id, "transcript.json")).at(-2);
+  assert.equal(resumed.content[0].type, "tool_result");
+  assert.match(resumed.content[0].output, /no result/);
+  assert.equal(resumed.content[1].text, "again");
+});
+
+test("Ctrl-C in headless mode stops the command, and ch exits with 130", async () => {
+  const cwd = tmp();
+  const run = start(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
+  const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
+  run.child.kill("SIGINT");
+  assert.equal(await run.exited, 130);
+  await until(() => !alive(pid));
+});
+
+const addTool = (name: string) => `import { tools as base } from "ch/tools.ts";
+export const tools = { ...base, ${name}: { spec: { name: "${name}", description: "", parameters: { type: "object", properties: {} } },
+  run: async () => "${name}" } };\n`;
+
+test("overrides: yours (~/.ch) build on ch's, and the project's (.ch) on yours, once trusted", () => {
+  // Overrides are ES modules even under a package.json that says otherwise, as `npm init` writes.
+  const commonjs = { "package.json": '{ "type": "commonjs" }' };
+  const h = write(home(), { ...commonjs, ".ch/tools.ts": addTool("mine") });
+  const cwd = write(tmp(), { ...commonjs, ".ch/tools.ts": addTool("project") });
+  const run = { home: h, cwd, env: { CH_MODEL: "fake/tools" } };
+
+  const untrusted = ch(["-p", "x"], run);
+  assert.equal(untrusted.code, 2);
+  assert.match(untrusted.err, /replacing tools\.ts.*\n.*CH_TRUST=1/);
+  assert.equal(ch(["-p", "x"], { ...run, env: { ...run.env, CH_TRUST: "1" } }).out, "bash,mine,project\n");
+  assert.equal(ch(["-p", "x"], { ...run, cwd: h }).out, "bash,mine\n", "in HOME, ~/.ch is yours, not a project's");
+
+  // Trust is remembered for that exact code; any change in .ch/ asks again.
+  write(h, { ".ch/trusted.json": JSON.stringify({ [cwd]: codeHash(path.join(cwd, ".ch")) }) });
+  assert.equal(ch(["-p", "x"], run).out, "bash,mine,project\n");
+  write(cwd, { ".ch/lib/helper.ts": "export const x = 1;\n" });
+  assert.match(ch(["-p", "x"], run).err, /changed since you trusted it/);
+});
+
+test("overrides work when ~/.ch is a link to another folder (a dotfiles repository)", () => {
+  const h = home(), dots = path.join(tmp("dots"), "ch");
+  fs.renameSync(path.join(h, ".ch"), dots);
+  fs.symlinkSync(dots, path.join(h, ".ch"));
+  write(dots, { "tools.ts": addTool("mine") });
+  const r = ch(["-p", "x"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/tools" } });
+  assert.equal(r.out, "bash,mine\n", r.err);
+});
+
+test("the project is the git repository ch runs in (from any folder in it), but not your home folder", () => {
+  const repo = write(tmp(), { ".git/HEAD": "", "a/b/f": "" });
+  assert.equal(projectRoot(path.join(repo, "a", "b")), repo);
+  assert.deepEqual(projectDirs(repo, path.join(repo, "a", "b")), [repo, path.join(repo, "a"), path.join(repo, "a", "b")]);
+  const plain = tmp();
+  assert.equal(projectRoot(plain), plain);
+  const h = write(tmp(), { ".git/HEAD": "", "p/f": "" }), saved = process.env.HOME;
+  process.env.HOME = h;
+  try { assert.equal(projectRoot(path.join(h, "p")), path.join(h, "p"), "a dotfiles repository in HOME isn't a project"); }
+  finally { process.env.HOME = saved; }
+});
+
+test("in a folder below the project's root, ch uses the root's .ch and trust, and AGENTS.md and skills from there down", () => {
+  const h = home(), repo = write(tmp(), {
+    ".git/HEAD": "", "AGENTS.md": "root rules", ".agents/skills/r/SKILL.md": "---\ndescription: root skill\n---\n",
+    ".ch/tools.ts": addTool("project"), "pkg/AGENTS.md": "package rules",
+    "pkg/.agents/skills/r/SKILL.md": "---\ndescription: the package's own r\n---\n",
+  });
+  const run = { home: h, cwd: path.join(repo, "pkg"), env: { CH_MODEL: "fake/tools" } };
+  const untrusted = ch(["-p", "x"], run);
+  assert.equal(untrusted.code, 2);
+  assert.match(untrusted.err, new RegExp(`${repo} has its own AGENTS.md, .agents/, pkg/AGENTS.md, pkg/.agents/, .ch/`));
+  write(h, { ".ch/trusted.json": JSON.stringify({ [repo]: codeHash(path.join(repo, ".ch")) }) });
+  assert.equal(ch(["-p", "x"], run).out, "bash,project\n");
+  const prompt = ch(["-p", "x"], { ...run, env: { CH_MODEL: "fake/prompt" } }).out;
+  assert.match(prompt, /root rules[\s\S]*package rules/);
+  assert.match(prompt, /- r: the package's own r \(/, "the deeper skill wins a name clash");
+});
+
+test("an override's relative imports fall back to ch's files, and its packages to ch's node_modules", () => {
+  const h = write(home(), {
+    ".ch/config.ts": 'export * from "ch/config.ts";\nexport const DEFAULT_TIMEOUT_S = 7;\n',
+    ".ch/tools.ts": `import OpenAI from "openai";
+import { tools as base } from "ch/tools.ts";
+import { DEFAULT_TIMEOUT_S } from "./config.ts";
+import { invalid } from "./connector.ts";
+const name = \`t\${DEFAULT_TIMEOUT_S}-\${typeof OpenAI}-\${typeof invalid}\`;
+export const tools = { ...base, [name]: { ...base.bash, spec: { ...base.bash.spec, name } } };\n`,
+  });
+  const r = ch(["-p", "x"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/tools" } });
+  assert.equal(r.out, "bash,t7-function-function\n", r.err);
+  const prompt = ch(["-p", "x"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/prompt" } }).out;
+  assert.match(prompt, /timeout_s defaults to 7;/, "ch's own files see your config.ts");
+});
+
+test("AGENTS.md and skills: yours always, the project's only once trusted", () => {
+  const h = write(home(), {
+    ".agents/AGENTS.md": "global rules",
+    ".agents/skills/g/SKILL.md": "---\nname: g\ndescription: >-\n  a global\n  skill\n---\nbody",
+    ".agents/skills/g/templates/SKILL.md": "---\nname: inner\ndescription: part of g, not a skill\n---\n",
+    ".agents/skills/team/review/SKILL.md": "---\ndescription: grouped\n---\n",
+    ".agents/skills/m/SKILL.md": "---\nname: m\ndescription: mine\ndisable-model-invocation: true\n---\nMANUAL BODY",
+  });
+  const cwd = write(tmp(), { "AGENTS.md": "project rules", ".agents/skills/p/SKILL.md": "---\ndescription: 'the project skill'\n---\n" });
+  const run = { home: h, cwd, env: { CH_MODEL: "fake/prompt" } };
+  assert.equal(ch(["-p", "x"], run).code, 2);
+  const trusted = ch(["-p", "x"], { ...run, env: { ...run.env, CH_TRUST: "1" } }).out;
+  assert.match(trusted, /global rules[\s\S]*project rules/);
+  assert.match(trusted, /- g: a global skill \(/);
+  assert.match(trusted, /- p: the project skill \(/);
+  assert.match(trusted, /- review: grouped \(/, "folders can group skills");
+  assert.doesNotMatch(trusted, /- inner:/, "a skill's own folders aren't searched for skills");
+  assert.doesNotMatch(trusted, /- m:/, "a skill only you can load isn't listed");
+  const elsewhere = ch(["-p", "x"], { ...run, cwd: tmp() }).out;
+  assert.match(elsewhere, /global rules/);
+  assert.doesNotMatch(elsewhere, /project rules|- p:/);
+  const manual = ch(["-p", "/skill:m now"], { ...run, cwd: tmp(), env: { CH_MODEL: "fake/echo" } });
+  assert.match(manual.out, /MANUAL BODY\n<\/skill>\n\nnow/, "but /skill: loads it");
+});
