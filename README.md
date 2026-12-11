@@ -21,19 +21,18 @@ version or rewrite it. There's no plugin API to learn: the extension points are 
 
 ## Install
 
-You need Node 22.18 or later (`node -v`), which runs the `.ts` files directly: there's no build step. Then:
+You need Node 22.18 or later (`node -v`). Then:
 
 ```bash
-git clone https://github.com/rogarmu8/ch.git ~/ch
-cd ~/ch
-npm install --omit=dev              # the two provider SDKs
-npm link                            # puts `ch` on your PATH (may need sudo, depending on where Node is installed)
-ch --help
+npm install -g github:rogarmu8/ch
 ```
 
-Install from a clone, as above: Node won't run TypeScript from inside a `node_modules` folder, so `npm install -g`
-from the registry or a git URL can't work. To update, `git pull` in the clone; `npm link` points at it, so there's
-nothing to reinstall. To uninstall, `npm unlink -g ch` and delete the clone.
+That's it: `ch` is on your PATH. Run the same command again to update, and `npm uninstall -g ch` to remove it. There's
+no build step: ch runs its `.ts` files as they are. (Node won't run TypeScript inside `node_modules`, so `bin/ch.js`
+strips the types of ch's own files itself when it's installed there, with the same function Node uses.)
+
+To work on ch itself, use a clone instead: `git clone https://github.com/rogarmu8/ch.git && cd ch && npm install &&
+npm link`. `ch` then runs the clone, so your edits take effect at once.
 
 Then give it a model (see [Models](#models)), for example:
 
@@ -287,7 +286,7 @@ trust.
 Overrides are ES modules, even under a `package.json` that says `"type": "commonjs"`. An override can import packages
 installed next to it (`~/.ch/node_modules`, or the project's `node_modules`), and falls back to ch's own
 (`@anthropic-ai/sdk`, `openai`). For types in your editor, and `tsc -p ~/.ch` to check your overrides, put this
-`tsconfig.json` next to them:
+`tsconfig.json` next to them, with `/path/to/ch` a clone where you ran `npm install` (for the type packages):
 
 ```json
 {
@@ -351,6 +350,7 @@ down to the folder ch runs in.
 | `src/trust.ts` | finds the project's root, and asks before using the project's own files | no |
 | `src/overrides.ts` | the override layers | no |
 | `src/main.ts` | the entry point: the command line, `ch -s`, trust, overrides, then the CLI | no |
+| `bin/ch.js` | the `ch` command: strips ch's types when installed in `node_modules`, then runs `main.ts` | no |
 
 ### Adding a model connector
 
