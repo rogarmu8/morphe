@@ -195,7 +195,8 @@ test("in a folder below the project's root, ch uses the root's .ch and trust, an
   const run = { home: h, cwd: path.join(repo, "pkg"), env: { CH_MODEL: "fake/tools" } };
   const untrusted = ch(["-p", "x"], run);
   assert.equal(untrusted.code, 2);
-  assert.match(untrusted.err, new RegExp(`${repo} has its own AGENTS.md, .agents/, pkg/AGENTS.md, pkg/.agents/, .ch/`));
+  const own = ["AGENTS.md", ".agents/", "pkg/AGENTS.md", "pkg/.agents/"].map((f) => path.join(f)).join(", "); // \ on Windows
+  assert.ok(untrusted.err.includes(`${repo} has its own ${own}, .ch/`), untrusted.err);
   write(h, { ".ch/trusted.json": JSON.stringify({ [repo]: codeHash(path.join(repo, ".ch")) }) });
   assert.equal(ch(["-p", "x"], run).out, "bash,project\n");
   const prompt = ch(["-p", "x"], { ...run, env: { CH_MODEL: "fake/prompt" } }).out;
