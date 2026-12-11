@@ -23,6 +23,8 @@ const USAGE = `ch: a coding agent with one tool, bash
   ch model <provider>/<model> [low|medium|high|xhigh|max|default]
                       set them directly
 
+In a session, type / for commands: /login, /logout, /model, /help, /exit.
+
 Settings are environment variables: CH_MODEL, CH_EFFORT, CH_WINDOW, CH_COMPACT_AT, CH_BASE_URL, CH_API_KEY, CH_TRUST, CH_BASH.`;
 
 const fail = (message: string): never => {

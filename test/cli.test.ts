@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { codeHash, projectDirs, projectRoot } from "../src/trust.ts";
 import { alive, ch, home, pidOf, posixOnly, readJson, sessionFile, sessions, setHome, start, tmp, until, write } from "./helpers.ts";
 
@@ -97,6 +97,23 @@ test("lines that arrive together (a paste) are one message", () => {
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /line one\nline two/);
   assert.deepEqual(userTexts(h, sessions(h)[0]), ["line one\nline two"]);
+});
+
+test("in a session, / runs ch's commands: /model switches the model for the next message", async () => {
+  const h = home(), run = start([], { home: h, cwd: tmp() }); // the default model, which there's no key for
+  after(() => run.child.kill());
+  let out = "";
+  run.child.stdout!.on("data", (d) => (out += d));
+  const type = async (line: string, expect: RegExp) => { run.child.stdin!.write(line + "\n"); await until(() => expect.test(out)); };
+  await until(() => /\/ for commands/.test(out));
+  await type("/help", /\/login \[provider\]/);
+  await type("/nope", /no command \/nope/);
+  await type("/model fake/echo", /now using fake\/echo/);
+  await type("said after the switch", /said after the switch\n/); // echoed back by fake/echo
+  run.child.stdin!.end();
+  assert.equal(await run.exited, 0);
+  assert.deepEqual(readJson(path.join(h, ".ch", "settings.json")), { model: "fake/echo" });
+  assert.deepEqual(userTexts(h, sessions(h)[0]), ["said after the switch"], "commands aren't sent to the model");
 });
 
 test("one ch per session; ending ch stops its command and releases the session", posixOnly, async () => {

@@ -23,16 +23,17 @@ export function saveSettings(change: (s: Settings) => void) {
   fs.renameSync(tmp, SETTINGS);
 }
 
-export async function model(name?: string, level?: string) {
+// io: as for login (auth.ts).
+export async function model(name?: string, level?: string, given?: Prompt) {
   if (name) {
     if (!/^[\w-]+\/\S+$/.test(name)) throw new Error("the model goes as <provider>/<model>, e.g. deepseek/deepseek-flash");
     if (level && level !== "default" && !LEVELS.includes(level)) throw new Error(`the thinking level is one of: default, ${LEVELS.join(", ")}`);
     saveSettings((s) => { s.model = name; s.effort = level && level !== "default" ? level : undefined; });
-    console.log(`ch now uses ${describe(name, settings().effort)}.${overridden()}`);
+    (given?.say ?? console.log)(`ch now uses ${describe(name, settings().effort)}.${overridden()}`);
     return;
   }
-  const io = prompt();
-  try { await pick(io); } finally { io.close(); }
+  const io = given ?? prompt();
+  try { await pick(io); } finally { if (!given) io.close(); }
 }
 
 // The numbered lists. `only`: one provider's models (after logging in to it). Enter keeps the current model.
@@ -43,9 +44,9 @@ export async function pick(io: Prompt, only?: string) {
   const found = await Promise.all(Object.entries(LISTS).filter(([p]) => !only || p === only).map(async ([p, list]) => {
     try { return await list(); } catch (e: any) { if (e !== OUT) io.say(`  ${p}: ${e.message}`); else out.push(p); return []; }
   }));
-  if (out.length && !only) io.say(`  Not logged in to: ${out.join(", ")} (ch login)`);
+  if (out.length && !only) io.say(`  Not logged in to: ${out.join(", ")} (ch login, or /login in ch)`);
   const all = found.flat();
-  if (!all.length) { io.say("No models to pick from: log in with ch login."); return; }
+  if (!all.length) { io.say("No models to pick from: log in with ch login (or /login in ch)."); return; }
 
   let shown = all, chosen: Choice | undefined;
   while (!chosen) {

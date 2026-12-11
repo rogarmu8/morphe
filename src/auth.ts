@@ -52,8 +52,9 @@ export const stored = (provider: string): string | undefined => read().keys[prov
 export const savedSecrets = (): string[] => { const s = read(); return [...Object.values(s.keys), s.chatgpt?.access ?? "", s.chatgpt?.refresh ?? ""]; };
 export const chatgptSignedIn = () => !!read().chatgpt;
 
-export async function login(name?: string) {
-  const io = prompt();
+// io: where the questions go; ch's own prompt in a session (/login), else the terminal's.
+export async function login(name?: string, given?: Prompt) {
+  const io = given ?? prompt();
   try {
     const ids = Object.keys(PROVIDERS), saved = read().keys;
     let id = name;
@@ -71,16 +72,14 @@ export async function login(name?: string) {
     if (how !== "1" && how !== "2") throw new Error("pick 1 or 2");
 
     if (how === "1" && id === "anthropic") {
-      io.close(); // `ant` reads the terminal itself
-      const r = spawnSync("ant", ["auth", "login"], { stdio: "inherit" });
+      const r = io.handOver(() => spawnSync("ant", ["auth", "login"], { stdio: "inherit" })); // `ant` reads the terminal itself
       if (r.error) throw new Error("Anthropic's sign-in needs its CLI, `ant`, which isn't installed. Install it " +
         "(macOS: brew install anthropics/tap/ant; with Go: go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest; " +
         "or a release from https://github.com/anthropics/anthropic-cli/releases), then run ch login again.");
       if (r.status !== 0) throw new Error("`ant auth login` didn't finish");
       if (stored("anthropic")) save((s) => void delete s.keys.anthropic); // a saved key would win over the sign-in
-      console.log("Signed in. ch uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
-      const again = prompt();
-      try { await pick(again, "anthropic"); } finally { again.close(); }
+      io.say("Signed in. ch uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
+      await pick(io, "anthropic");
       return;
     }
     if (how === "1" && id === "openai") {
@@ -101,12 +100,12 @@ export async function login(name?: string) {
     io.say(`Saved to ${AUTH}`);
     await pick(io, id);
   } finally {
-    io.close();
+    if (!given) io.close();
   }
 }
 
-export async function logout(name?: string) {
-  const io = prompt();
+export async function logout(name?: string, given?: Prompt) {
+  const io = given ?? prompt();
   try {
     const ids = [...Object.keys(read().keys), ...(read().chatgpt ? ["chatgpt"] : [])];
     const label = (p: string) => (p === "chatgpt" ? "ChatGPT sign-in" : `${PROVIDERS[p]?.name ?? p} key`);
@@ -122,7 +121,7 @@ export async function logout(name?: string) {
     if (settings().model?.startsWith(`${id}/`)) saveSettings((s) => { delete s.model; delete s.effort; });
     io.say(`Removed the ${label(id)}.`);
   } finally {
-    io.close();
+    if (!given) io.close();
   }
 }
 
@@ -158,10 +157,12 @@ async function browserSignIn(io: Prompt, authorize: (callback: string, challenge
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const callback = `http://127.0.0.1:${(server.address() as any).port}/callback`;
   open(authorize(callback, challenge), io);
-  const pasted = io.ask("Waiting for the browser (or paste the address it ended on): ").then((s) => {
+  // The question is withdrawn once the browser comes back; Ctrl-C (in a session) gives up on the sign-in.
+  const asking = new AbortController();
+  const pasted = io.ask("Waiting for the browser (or paste the address it ended on): ", false, asking.signal).then((s) => {
     if (!s) return fromBrowser;
     try { return new URL(s).searchParams; } catch { return new URLSearchParams({ code: s }); }
-  }, () => fromBrowser);
+  }, (e) => (e?.name === "AbortError" ? Promise.reject(e) : fromBrowser));
   let timer!: NodeJS.Timeout;
   const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("no sign-in after 5 minutes")), 300_000)));
   try {
@@ -170,6 +171,7 @@ async function browserSignIn(io: Prompt, authorize: (callback: string, challenge
     if (q.get("error")) throw new Error(`the sign-in was refused (${q.get("error_description") ?? q.get("error")})`);
     return { q, callback, verifier };
   } finally {
+    asking.abort();
     clearTimeout(timer);
     server.close();
   }
@@ -297,9 +299,16 @@ function open(url: string, io: Prompt) {
   spawn(cmd, args as string[], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
-// Questions on the terminal, or on piped lines. A hidden answer isn't echoed.
-export type Prompt = ReturnType<typeof prompt>;
-export function prompt() {
+// Questions on the terminal, or on piped lines. A hidden answer isn't echoed. An aborted `signal` withdraws the
+// question (it then fails). handOver runs a program that reads the terminal itself. In a session, cli.ts makes one
+// of these from its own prompt, so /login and /model ask their questions there.
+export type Prompt = {
+  say(text: string): void;
+  ask(question: string, hidden?: boolean, signal?: AbortSignal): Promise<string>;
+  handOver<T>(f: () => T): T;
+  close(): void;
+};
+export function prompt(): Prompt {
   let muted = false;
   const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
   const rl = readline.createInterface({ input: process.stdin, output, terminal: !!process.stdin.isTTY });
@@ -317,6 +326,15 @@ export function prompt() {
       if (next.done) throw new Error("no answer");
       return String(next.value).trim();
     },
+    handOver,
     close() { if (!closed) { closed = true; rl.close(); } },
   };
+}
+
+// Runs f (a program run with spawnSync, which keeps Node from reading the terminal meanwhile) with the terminal in its
+// usual mode, rather than the raw mode readline keeps it in.
+export function handOver<T>(f: () => T): T {
+  const raw = process.stdin.isTTY && process.stdin.isRaw;
+  if (raw) process.stdin.setRawMode(false);
+  try { return f(); } finally { if (raw) process.stdin.setRawMode(true); }
 }
