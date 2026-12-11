@@ -31,6 +31,10 @@ That's it: `ch` is on your PATH. Run the same command again to update, and `npm 
 no build step: ch runs its `.ts` files as they are. (Node won't run TypeScript inside `node_modules`, so `bin/ch.js`
 strips the types of ch's own files itself when it's installed there, with the same function Node uses.)
 
+ch runs on Linux, macOS and Windows. On Windows, commands run in Git Bash, so install
+[Git for Windows](https://git-scm.com/downloads/win) first; ch finds its `bash.exe` (`CH_BASH` points at another
+one). Under WSL, ch is on Linux.
+
 To work on ch itself, use a clone instead: `git clone https://github.com/rogarmu8/ch.git && cd ch && npm install &&
 npm link`. `ch` then runs the clone, so your edits take effect at once.
 
@@ -128,12 +132,17 @@ assumes a 128K window (1M for DeepSeek): set `CH_WINDOW` for yours.
 Other settings: `CH_EFFORT` (`low` to `max`; Anthropic defaults to `high`, other providers get nothing unless set),
 `CH_WINDOW` (the context window in tokens: shown in the meter, and used for the last-resort summary),
 `CH_COMPACT_AT` (the share of the window that triggers that summary, default `0.95`), `CH_TRUST=1` (see
-[Trust](#trust)). Defaults that aren't environment variables live in `config.ts`, which you can replace like any file.
+[Trust](#trust)), `CH_BASH` (the bash that runs commands). Defaults that aren't environment variables live in `config.ts`, which you can replace like any file.
 
 > **No sandbox.** Commands run as you, with your files, network and credentials, and nothing asks first. Only the
 > API key variables ch uses are removed from their environment (`HIDDEN_ENV` in `config.ts`). That keeps them out of
 > logs and test runs by accident; it doesn't hide them from a command that goes looking (they're in ch's own
-> process, and the keys `ch login` saved are in `~/.ch/auth.json`). A `ch -p` the model starts uses those saved keys
+> process, readable in `/proc/<pid>/environ` or with `ps eww`, and the keys `ch login` saved are in `~/.ch/auth.json`).
+> Pass a key in the environment, never as a command-line argument: `ps` shows every process's arguments to the model.
+> What keeps them out of the context is that ch cuts its keys and tokens out of every command's output before the
+> model sees it, so one that turns up in a test's log or `ps eww` never reaches the transcript, the record or the
+> provider. That stops accidents, not a command set on getting them (it could encode them first). The sessions and
+> records folders are yours alone (`0700`): they hold whatever the model read. A `ch -p` the model starts uses those saved keys
 > and sign-ins. Use a container or VM for code you don't trust.
 
 ## How it works
@@ -168,15 +177,17 @@ What you can count on:
   is never overwritten: ch refuses to open it and says so.
 - **One ch per session.** A second ch on the same session is refused while the first runs; a lock left by a ch that
   died is taken over.
-- **Stopping is clean.** Ctrl-C stops the running command, with everything it started, and ends the turn. If ch itself
-  is stopped, its commands go with it, and when the session continues, the calls that never finished get a result
-  saying so (the API requires one).
+- **Stopping is clean.** Ctrl-C stops the running command, with everything it started, and ends the turn; a reply
+  still streaming in is dropped, not kept half-written. When ch exits or is stopped, its commands go with it, and so
+  do the jobs they left running in the background (a server the model started doesn't keep its port). When the
+  session continues, the calls that never finished get a result saying so (the API requires one).
 - **Cut-off replies don't run.** A reply that hit the output limit may end in a half-written command, so none of its
   calls run, and the model is told why.
 - **A turn that ends early doesn't break the next one.** After an error, Ctrl-C or a refusal, the transcript ends with
   a user message. APIs reject two user messages in a row, so ch sends messages of the same role in a row as one.
 - **Network trouble is waited out.** A lost connection, a timeout or an overloaded server is retried by the SDK, and
-  past that ch tries again five more times over about a minute before the turn ends with the error.
+  past that ch tries again five more times over about a minute before the turn ends with the error. A stream that
+  ends before the reply is complete counts as a lost connection: its partial reply never passes for the answer.
 - **Refused and empty replies stay out.** A refusal's partial reply (which may end in a cut-off command) is left out of
   the transcript, so it isn't sent again. An empty reply is left out too, and the model is asked again. The record
   keeps both.

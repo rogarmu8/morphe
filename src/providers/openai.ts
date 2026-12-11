@@ -60,6 +60,9 @@ export default function openai(model: string, o: Options = {}): Connector {
           }
           if (choice.finish_reason) finish = choice.finish_reason;
         }
+        // Only a finish_reason means the reply is whole: a stream that ends without one was cut (a proxy's timeout,
+        // say), and its partial reply mustn't pass for the answer. The error is retried like a lost connection.
+        if (!finish) throw new Error("the connection ended before the reply was complete");
 
         const content: Part[] = [];
         if (thinking) content.push({ type: "thinking", text: thinking, provider: "openai", raw: { field, model } });

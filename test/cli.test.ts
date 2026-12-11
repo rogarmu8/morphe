@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { codeHash, projectDirs, projectRoot } from "../src/trust.ts";
-import { alive, ch, home, readJson, sessionFile, sessions, start, tmp, until, write } from "./helpers.ts";
+import { alive, ch, home, pidOf, posixOnly, readJson, sessionFile, sessions, setHome, start, tmp, until, write } from "./helpers.ts";
 
 const echo = { CH_MODEL: "fake/echo" };
 const userTexts = (h: string, id: string) =>
@@ -70,7 +70,7 @@ test("-c continues the last session in this folder", () => {
 test("a session runs in its own folder, wherever ch is started", () => {
   const h = home(), project = tmp();
   ch(["-p", "first"], { home: h, cwd: project, env: echo });
-  const r = ch(["--session", sessions(h)[0], "-p", "where?"], { home: h, cwd: tmp(), env: { CH_MODEL: "fake/bash:pwd" } });
+  const r = ch(["--session", sessions(h)[0], "-p", "where?"], { home: h, cwd: tmp(), env: { CH_MODEL: `fake/bash:"${process.execPath}" -p "process.cwd()"` } });
   assert.equal(r.out.split("\n")[0], project);
 });
 
@@ -99,11 +99,11 @@ test("lines that arrive together (a paste) are one message", () => {
   assert.deepEqual(userTexts(h, sessions(h)[0]), ["line one\nline two"]);
 });
 
-test("one ch per session; ending ch stops its command and releases the session", async () => {
+test("one ch per session; ending ch stops its command and releases the session", posixOnly, async () => {
   const h = home(), cwd = tmp();
   ch(["-p", "first"], { home: h, cwd, env: echo });
   const id = sessions(h)[0];
-  const first = start(["--session", id, "-p", "go"], { home: h, cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  const first = start(["--session", id, "-p", "go"], { home: h, cwd, env: { CH_MODEL: `fake/bash:echo ${pidOf("$$")} > pid; sleep 30` } });
   await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
   const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
 
@@ -123,9 +123,18 @@ test("one ch per session; ending ch stops its command and releases the session",
   assert.equal(resumed.content[1].text, "again");
 });
 
-test("Ctrl-C in headless mode stops the command, and ch exits with 130", async () => {
+test("a job a command left running in the background is stopped when ch exits", async () => {
   const cwd = tmp();
-  const run = start(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: "fake/bash:echo $$ > pid; sleep 30" } });
+  const run = ch(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: `fake/bash:nohup sleep 300 > /dev/null 2>&1 & echo ${pidOf("$!")} > pid` } });
+  assert.equal(run.code, 0);
+  const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
+  assert.ok(pid > 0);
+  await until(() => !alive(pid));
+});
+
+test("Ctrl-C in headless mode stops the command, and ch exits with 130", posixOnly, async () => {
+  const cwd = tmp();
+  const run = start(["-p", "go"], { home: home(), cwd, env: { CH_MODEL: `fake/bash:echo ${pidOf("$$")} > pid; sleep 30` } });
   await until(() => fs.existsSync(path.join(cwd, "pid")) && fs.readFileSync(path.join(cwd, "pid"), "utf8").trim() !== "");
   const pid = Number(fs.readFileSync(path.join(cwd, "pid"), "utf8"));
   run.child.kill("SIGINT");
@@ -172,10 +181,9 @@ test("the project is the git repository ch runs in (from any folder in it), but 
   assert.deepEqual(projectDirs(repo, path.join(repo, "a", "b")), [repo, path.join(repo, "a"), path.join(repo, "a", "b")]);
   const plain = tmp();
   assert.equal(projectRoot(plain), plain);
-  const h = write(tmp(), { ".git/HEAD": "", "p/f": "" }), saved = process.env.HOME;
-  process.env.HOME = h;
+  const h = write(tmp(), { ".git/HEAD": "", "p/f": "" }), restore = setHome(h);
   try { assert.equal(projectRoot(path.join(h, "p")), path.join(h, "p"), "a dotfiles repository in HOME isn't a project"); }
-  finally { process.env.HOME = saved; }
+  finally { restore(); }
 });
 
 test("in a folder below the project's root, ch uses the root's .ch and trust, and AGENTS.md and skills from there down", () => {
@@ -187,7 +195,8 @@ test("in a folder below the project's root, ch uses the root's .ch and trust, an
   const run = { home: h, cwd: path.join(repo, "pkg"), env: { CH_MODEL: "fake/tools" } };
   const untrusted = ch(["-p", "x"], run);
   assert.equal(untrusted.code, 2);
-  assert.match(untrusted.err, new RegExp(`${repo} has its own AGENTS.md, .agents/, pkg/AGENTS.md, pkg/.agents/, .ch/`));
+  const own = ["AGENTS.md", ".agents/", "pkg/AGENTS.md", "pkg/.agents/"].map((f) => path.join(f)).join(", "); // \ on Windows
+  assert.ok(untrusted.err.includes(`${repo} has its own ${own}, .ch/`), untrusted.err);
   write(h, { ".ch/trusted.json": JSON.stringify({ [repo]: codeHash(path.join(repo, ".ch")) }) });
   assert.equal(ch(["-p", "x"], run).out, "bash,project\n");
   const prompt = ch(["-p", "x"], { ...run, env: { CH_MODEL: "fake/prompt" } }).out;

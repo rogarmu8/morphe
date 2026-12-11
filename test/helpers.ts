@@ -6,6 +6,14 @@ import path from "node:path";
 
 const MAIN = path.join(import.meta.dirname, "..", "src", "main.ts");
 
+// Makes `dir` the home folder of this process (os.homedir() reads HOME, or USERPROFILE on Windows). Returns a function
+// that puts the old one back.
+export function setHome(dir: string) {
+  const old = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = process.env.USERPROFILE = dir;
+  return () => { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+}
+
 // A fresh, empty folder (its real path, as ch sees it).
 export const tmp = (name = "t") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ch-${name}-`)));
 
@@ -27,7 +35,7 @@ type Run = { home: string; cwd: string; env?: Record<string, string>; input?: st
 // The environment ch runs in: nothing from the developer's own settings or keys.
 function env({ home, env = {} }: Run) {
   const clean = Object.entries(process.env).filter(([k]) => !/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k));
-  return { ...Object.fromEntries(clean), HOME: home, ...env };
+  return { ...Object.fromEntries(clean), HOME: home, USERPROFILE: home, ...env }; // Windows' home is USERPROFILE
 }
 
 // Runs ch to the end.
@@ -47,6 +55,13 @@ export async function until(ok: () => boolean, ms = 10_000) {
   for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 50)))
     if (Date.now() > end) throw new Error("timed out waiting");
 }
+
+// A shell variable holding a pid ($$, $!) as the pid Node sees: Git Bash's own pids aren't Windows', and its /proc
+// says which Windows pid each one is.
+export const pidOf = (variable: string) => `$(cat /proc/${variable}/winpid 2>/dev/null || echo ${variable})`;
+
+// Tests of POSIX signals and process groups, which Windows doesn't have.
+export const posixOnly = { skip: process.platform === "win32" && "no POSIX signals or process groups on Windows" };
 
 export function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }

@@ -74,7 +74,8 @@ export async function connect(spec: string): Promise<Connector> {
   try {
     make = (await import(`./providers/${provider}.ts`)).default;
   } catch (e: any) {
-    if (e.code !== "ERR_MODULE_NOT_FOUND" || !String(e.message).includes(`providers/${provider}.ts'`)) throw e;
+    const missing = String(e.message).replaceAll("\\", "/"); // Windows paths have backslashes
+    if (e.code !== "ERR_MODULE_NOT_FOUND" || !missing.includes(`providers/${provider}.ts'`)) throw e;
     throw new Error(`no provider "${provider}": add providers/${provider}.ts to ~/.ch/ (or to the project's .ch/)`);
   }
   return make(model);

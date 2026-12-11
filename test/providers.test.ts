@@ -5,9 +5,9 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import type { Message, Request } from "../src/connector.ts";
-import { tmp } from "./helpers.ts";
+import { setHome, tmp } from "./helpers.ts";
 
-process.env.HOME = tmp("home");
+setHome(tmp("home"));
 for (const k of Object.keys(process.env)) if (/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k)) delete process.env[k];
 const { Rejected } = await import("../src/connector.ts");
 const { default: anthropic } = await import("../src/providers/anthropic.ts");
@@ -215,6 +215,22 @@ test("openai: a reply cut off mid-call is max_tokens, so the call won't run", as
     const reply = await openai("m").call(request(hi));
     assert.equal(reply.stop, "max_tokens");
     assert.deepEqual(reply.content, [{ type: "tool_call", id: "a", name: "bash", input: { _unparsed: '{"comm' } }]);
+  } finally {
+    server.close();
+  }
+});
+
+test("openai: a stream that ends without a finish_reason is an error to retry, not a reply", async () => {
+  const cut = (d: object) => sse([`data: ${JSON.stringify(delta(d))}\n\n`]); // no finish_reason, no [DONE]
+  const server = await openaiApi([cut({ content: "The fix is to chan" }),
+    cut({ tool_calls: [{ index: 0, id: "a", function: { name: "bash", arguments: '{"command": "rm -rf build && ' } }] })]);
+  try {
+    const model = openai("m");
+    for (let i = 0; i < 2; i++) {
+      const e = await model.call(request(hi)).then(() => null, (e) => e);
+      assert.ok(e && !(e instanceof Rejected));
+      assert.match(e.message, /connection ended before the reply was complete/);
+    }
   } finally {
     server.close();
   }

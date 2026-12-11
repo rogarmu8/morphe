@@ -8,6 +8,7 @@ export const MODEL = process.env.CH_MODEL ?? settings().model ?? "anthropic/clau
 export const EFFORT = process.env.CH_EFFORT ?? settings().effort; // low | medium | high | xhigh | max; unset = the connector's default
 export const WINDOW = Number(process.env.CH_WINDOW) || undefined; // the context window in tokens; unset = the connector's
 export const COMPACT_AT = Number(process.env.CH_COMPACT_AT) || 0.95; // the share of the window that triggers the summary
+export const BASH = process.env.CH_BASH; // the bash that runs commands; unset = bash, or Git Bash on Windows (tools.ts)
 export const DEFAULT_TIMEOUT_S = 600; // when a command doesn't set timeout_s
 export const MAX_OUTPUT = 30_000; // bytes of a command's output the model sees (the head and the tail)
 export const HIDDEN_ENV = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", // kept from

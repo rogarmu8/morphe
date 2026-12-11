@@ -31,8 +31,12 @@ export function openSession(cwd: string, open?: string): Session {
   const id = open === "latest" ? list().find((s) => s.meta.cwd === cwd)?.id : open;
   if (id && !fs.existsSync(paths(id).transcript)) throw new Error(`no session ${id}`);
   const s = { ...paths(id ?? newId()), fresh: !id };
+  // Transcripts and outputs hold whatever the model read (a .env, say): only you can open the folders they're in.
+  for (const dir of [SESSIONS, RECORDS]) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+  }
   fs.mkdirSync(s.out, { recursive: true });
-  fs.mkdirSync(RECORDS, { recursive: true });
   lock(s);
   return s;
 }

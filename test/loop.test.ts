@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Connector, Message, Reply, Request } from "../src/connector.ts";
 import type { Agent } from "../src/loop.ts";
-import { alive, tmp, until } from "./helpers.ts";
+import { alive, pidOf, setHome, tmp, until } from "./helpers.ts";
 
-process.env.HOME = tmp("home"); // before ch's files read it
+setHome(tmp("home")); // before ch's files read it
 const { Context } = await import("../src/context.ts");
 const { Rejected } = await import("../src/connector.ts");
 const { ask } = await import("../src/loop.ts");
@@ -184,6 +185,35 @@ test("Ctrl-C stops the running command and the turn", async () => {
   assert.match(JSON.stringify(first(s.agent.ctx.messages.at(-1)!)), /interrupted by the user/);
 });
 
+test("Ctrl-C while a reply streams in: what came before it is dropped, not taken for the answer", async () => {
+  const s = scripted(), stop = new AbortController();
+  s.steps.push(() => { stop.abort(); return { content: [{ type: "text", text: "The fix is to chan" }] }; });
+  assert.equal((await go(s.agent, "hi", stop.signal)).status, "interrupted");
+  assert.deepEqual(s.agent.ctx.messages.map((m) => m.role), ["user"]);
+  assert.ok(!records(s.agent).some((e) => e.type === "skipped" || e.type === "note"));
+  assert.equal(s.agent.ctx.meta.turn, 0);
+});
+
+test("ch's keys and tokens are cut out of tool output, from the environment or saved by ch login", async () => {
+  const env = "sk-env-0123456789abcdef", saved = "sk-saved-0123456789abcdef", token = "chatgpt-access-0123456789";
+  process.env.DEEPSEEK_API_KEY = env;
+  fs.mkdirSync(path.join(os.homedir(), ".ch"), { recursive: true });
+  fs.writeFileSync(path.join(os.homedir(), ".ch", "auth.json"),
+    JSON.stringify({ keys: { openrouter: saved, x: "short" }, chatgpt: { access: token, refresh: "", expires: 0 } }));
+  try {
+    const s = scripted();
+    s.steps.push(bash(`echo "a ${env} b ${saved} c ${token} d short"`), say("done"));
+    await go(s.agent);
+    const output = JSON.stringify(records(s.agent).filter((e) => e.message?.role === "user"));
+    assert.ok(![env, saved, token].some((secret) => output.includes(secret)));
+    assert.match(output, /a \[ch: secret hidden\] b \[ch: secret hidden\] c \[ch: secret hidden\] d short/);
+    if (process.platform !== "win32") assert.equal(fs.statSync(path.dirname(s.agent.ctx.session.dir)).mode & 0o777, 0o700);
+  } finally {
+    delete process.env.DEEPSEEK_API_KEY;
+    fs.rmSync(path.join(os.homedir(), ".ch", "auth.json"));
+  }
+});
+
 test("calls left without results (ch was stopped) are answered when the session continues", async () => {
   const s = scripted();
   s.agent.ctx.messages.push({ role: "user", content: [{ type: "text", text: "go" }] },
@@ -234,7 +264,7 @@ test("bash: a long output shows its head and tail; the file keeps all of it", as
 
 test("bash: a command past its timeout is killed, with everything it started", async () => {
   const s = scripted();
-  s.steps.push(call({ command: "sleep 30 & echo $! > bg; sleep 30", timeout_s: 1 }), say("ok"));
+  s.steps.push(call({ command: `sleep 30 & echo ${pidOf("$!")} > bg; sleep 30`, timeout_s: 1 }), say("ok"));
   const began = Date.now();
   await go(s.agent);
   assert.ok(Date.now() - began < 5000);
