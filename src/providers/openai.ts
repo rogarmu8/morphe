@@ -1,22 +1,28 @@
 // Connector for the OpenAI Chat Completions API, which most providers and local servers also speak (OpenRouter,
 // Ollama, llama.cpp, vLLM, DeepSeek, Groq...). Point it elsewhere with CH_BASE_URL.
-// Credentials: OPENAI_API_KEY, or CH_API_KEY for another server.
+// Credentials: CH_API_KEY; for OpenAI itself also OPENAI_API_KEY, else the OpenAI key `ch login` saved.
+// providers/deepseek.ts and openrouter.ts use it with their own address, key and window.
 import OpenAI from "openai";
+import { stored } from "../auth.ts";
 import { EFFORT } from "../config.ts";
 import { type Connector, type Message, type Part, type Reply, Rejected } from "../connector.ts";
 
 const STOP: Record<string, Reply["stop"]> = { tool_calls: "tool_use", length: "max_tokens", content_filter: "refusal" };
 
-export default function openai(model: string): Connector {
+export type Options = { provider?: string; baseURL?: string; apiKey?: string; window?: number };
+
+export default function openai(model: string, o: Options = {}): Connector {
+  const baseURL = o.baseURL ?? process.env.CH_BASE_URL;
   const client = new OpenAI({
-    baseURL: process.env.CH_BASE_URL,
-    apiKey: process.env.CH_API_KEY ?? process.env.OPENAI_API_KEY ?? "none",
+    baseURL,
+    // OpenAI's own keys go only to OpenAI: another server gets CH_API_KEY (or its preset's key).
+    apiKey: o.apiKey ?? process.env.CH_API_KEY ?? (baseURL ? undefined : process.env.OPENAI_API_KEY ?? stored("openai")) ?? "none",
     maxRetries: 5,
   });
 
   return {
-    name: `openai/${model}`,
-    window: 128_000, // the API doesn't say; set CH_WINDOW for a model with another window
+    name: `${o.provider ?? "openai"}/${model}`,
+    window: o.window ?? 128_000, // the API doesn't say; set CH_WINDOW for a model with another window
     async call({ system, messages, tools, signal, onText, onThinking }) {
       const params: any = {
         model,

@@ -1,7 +1,7 @@
 # ch — coding harness
 
 A tiny, model-agnostic coding agent harness in TypeScript, inspired by [FreeHand](https://github.com/microsoft/FreeHand)
-and [pi](https://github.com/earendil-works/pi). Under 1,000 lines of code (about 1,200 with comments), no build step.
+and [pi](https://github.com/earendil-works/pi). About 1,250 lines of code (1,600 with comments), no build step.
 
 **Give the model a shell, its own context, and a meter, and let it decide everything else.**
 
@@ -34,13 +34,14 @@ strips the types of ch's own files itself when it's installed there, with the sa
 To work on ch itself, use a clone instead: `git clone https://github.com/rogarmu8/ch.git && cd ch && npm install &&
 npm link`. `ch` then runs the clone, so your edits take effect at once.
 
-Then give it a model (see [Models](#models)), for example:
+Then log in to a model provider:
 
 ```bash
-ant auth login                      # Claude, the default; or set ANTHROPIC_API_KEY
-# or
-export CH_MODEL=openai/deepseek-flash CH_BASE_URL=https://api.deepseek.com CH_API_KEY=... CH_WINDOW=1048576
+ch login
 ```
+
+It asks which provider (Anthropic, OpenAI, OpenRouter or DeepSeek), then how: in the browser, or with an API key, and
+whether to make that provider ch's default. See [Log in](#log-in).
 
 ## Run
 
@@ -58,25 +59,44 @@ git diff | ch -p                    # headless, with the message on stdin
 Headless runs exit with `0` (done), `1` (error), `2` (bad setup: an unknown option, a missing session, an untrusted
 project), `3` (the model declined) or `130` (interrupted).
 
+### Log in
+
+`ch login` (or `ch login <provider>`) asks how to log in:
+
+| Provider | In the browser | With an API key |
+|---|---|---|
+| `anthropic` | Anthropic's own sign-in: ch runs `ant auth login` ([Anthropic's CLI](https://github.com/anthropics/anthropic-cli), installed separately), and the Anthropic SDK uses that sign-in by itself | paste a key |
+| `openrouter` | OpenRouter's sign-in for apps, which gives ch a key of your own | paste a key |
+| `openai`, `deepseek` | they have no sign-in for apps like ch: this opens the page where you create a key, and you paste it | paste a key |
+
+ch checks a pasted key with the provider before saving it. Keys go in `~/.ch/auth.json`, readable only by you (if
+`~/.ch` is a git repository, keep that file out of it). `ch logout [provider]` removes a key; for the browser sign-in
+to Anthropic, it's `ant auth logout`. ch doesn't use the sign-ins of Claude's or ChatGPT's apps: those are for their
+own apps.
+
+An environment variable wins over a saved key: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
+`OPENROUTER_API_KEY`, or `CH_API_KEY` for any of them.
+
 ### Models
 
-`CH_MODEL=<provider>/<model id>` picks the model:
+`CH_MODEL=<provider>/<model id>` picks the model. Without it, ch uses the default you chose in `ch login`, else
+`anthropic/claude-opus-5-5`.
 
 ```bash
-# Anthropic (the default: anthropic/claude-opus-5-5). Sign in with `ant auth login`, or set ANTHROPIC_API_KEY.
-ch
+CH_MODEL=anthropic/claude-sonnet-5-5 ch
+CH_MODEL=openai/<model> ch
+CH_MODEL=deepseek/deepseek-flash ch
+CH_MODEL=openrouter/<vendor>/<model> ch
 
-# OpenAI
-OPENAI_API_KEY=... CH_MODEL=openai/<model> ch
-
-# Anything that speaks OpenAI Chat Completions: OpenRouter, Ollama, llama.cpp, vLLM, DeepSeek, Groq...
+# Anything else that speaks OpenAI Chat Completions: Ollama, llama.cpp, vLLM, Groq...
 CH_MODEL=openai/qwen3-coder CH_BASE_URL=http://localhost:11434/v1 CH_WINDOW=262144 ch
-CH_MODEL=openai/meta-llama/llama-4 CH_BASE_URL=https://openrouter.ai/api/v1 CH_API_KEY=... ch
 ```
+
+With `CH_BASE_URL` set, the `openai` provider sends `CH_API_KEY` and never your OpenAI key, which is only for OpenAI.
 
 For Claude models, ch asks the Models API for the context window, the output limit, and whether the model takes
 adaptive thinking and an effort level, so older models get only what they support. Other providers don't say, so ch
-assumes a 128K window: set `CH_WINDOW` for yours.
+assumes a 128K window (1M for DeepSeek): set `CH_WINDOW` for yours.
 
 Other settings: `CH_EFFORT` (`low` to `max`; Anthropic defaults to `high`, other providers get nothing unless set),
 `CH_WINDOW` (the context window in tokens: shown in the meter, and used for the last-resort summary),
@@ -86,8 +106,8 @@ Other settings: `CH_EFFORT` (`low` to `max`; Anthropic defaults to `high`, other
 > **No sandbox.** Commands run as you, with your files, network and credentials, and nothing asks first. Only the
 > API key variables ch uses are removed from their environment (`HIDDEN_ENV` in `config.ts`). That keeps them out of
 > logs and test runs by accident; it doesn't hide them from a command that goes looking (they're in ch's own
-> process). It also means a `ch -p` the model starts finds no key, unless you signed in with `ant auth login`. Use a
-> container or VM for code you don't trust.
+> process, and the keys `ch login` saved are in `~/.ch/auth.json`). A `ch -p` the model starts uses those saved keys
+> and sign-ins. Use a container or VM for code you don't trust.
 
 ## How it works
 
@@ -338,7 +358,7 @@ down to the folder ch runs in.
 | File | What it is | Replaceable |
 |---|---|---|
 | `src/connector.ts` | **the model abstraction**: the message format, the `Connector` interface, `connect()` | no |
-| `src/providers/*.ts` | one connector per provider API | yes, and you can add more |
+| `src/providers/*.ts` | one connector per provider API (`deepseek.ts` and `openrouter.ts` are `openai.ts` with their address) | yes, and you can add more |
 | `src/context.ts` | **the context layer**: the transcript, edits, notes, the meter, the summary swap | yes |
 | `src/loop.ts` | the agent loop and the last-resort summary; display goes through a `UI` interface | yes |
 | `src/tools.ts` | the tools: `{ spec, run }` entries | yes |
@@ -349,7 +369,8 @@ down to the folder ch runs in.
 | `src/sessions.ts` | where sessions live, the lock, the permanent record, `ch -s` | no: every project shares it |
 | `src/trust.ts` | finds the project's root, and asks before using the project's own files | no |
 | `src/overrides.ts` | the override layers | no |
-| `src/main.ts` | the entry point: the command line, `ch -s`, trust, overrides, then the CLI | no |
+| `src/main.ts` | the entry point: the command line, `ch -s`, `ch login`, trust, overrides, then the CLI | no |
+| `src/auth.ts` | `ch login` and `ch logout`, and the saved keys the providers read | no |
 | `bin/ch.js` | the `ch` command: strips ch's types when installed in `node_modules`, then runs `main.ts` | no |
 
 ### Adding a model connector

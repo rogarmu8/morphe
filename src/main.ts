@@ -15,6 +15,8 @@ const USAGE = `ch: a coding agent with one tool, bash
   ch -s               list the sessions of every folder, and pick one by number
   ch --session <id>   continue a session by its id
   ch -p <message>     headless: do one task, print the reply, exit. With no message, it's read from stdin.
+  ch login [provider] log in to anthropic, openai, openrouter or deepseek: in the browser, or with an API key
+  ch logout [provider] remove a saved key
                       Exit status: 0 done, 1 error, 2 bad setup, 3 refused, 130 interrupted.
 
 Settings are environment variables: CH_MODEL, CH_EFFORT, CH_WINDOW, CH_COMPACT_AT, CH_BASE_URL, CH_API_KEY, CH_TRUST.`;
@@ -24,9 +26,15 @@ const fail = (message: string): never => {
   process.exit(2);
 };
 
+const args = process.argv.slice(2), words: string[] = [];
+if ((args[0] === "login" || args[0] === "logout") && args.length <= 2) {
+  const auth = await import("./auth.ts");
+  await auth[args[0]](args[1]).catch((e: Error) => fail(e.message));
+  process.exit(0);
+}
+
 const opts: Options = { headless: false, message: "", dirs: [] };
 let pick = false;
-const args = process.argv.slice(2), words: string[] = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--") { words.push(...args.slice(i + 1)); break; }

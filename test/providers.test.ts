@@ -1,12 +1,14 @@
 // The connectors, against a local stand-in for each API: what they send, and how they read what comes back.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 import type { Message, Request } from "../src/connector.ts";
 import { tmp } from "./helpers.ts";
 
 process.env.HOME = tmp("home");
-for (const k of Object.keys(process.env)) if (/^(CH_|ANTHROPIC_|OPENAI_)/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k)) delete process.env[k];
 const { Rejected } = await import("../src/connector.ts");
 const { default: anthropic } = await import("../src/providers/anthropic.ts");
 const { default: openai } = await import("../src/providers/openai.ts");
@@ -254,5 +256,46 @@ test("openai: reasoning is kept, and goes back only to the model that wrote it, 
     assert.equal(server.got[2].body.messages[2].reasoning_content, undefined);
   } finally {
     server.close();
+  }
+});
+
+// ---- Keys saved by `ch login` ----------------------------------------------------------------------------------
+const { AUTH } = await import("../src/auth.ts");
+const saveKeys = (keys: Record<string, string>) => {
+  fs.mkdirSync(path.dirname(AUTH), { recursive: true });
+  fs.writeFileSync(AUTH, JSON.stringify({ keys }));
+};
+
+test("keys: a key saved by ch login is used, and the environment's wins over it", async () => {
+  saveKeys({ anthropic: "saved" });
+  const server = await anthropicApi(() => modelInfo("claude-opus-5-5", 1_000_000, 128_000));
+  try {
+    delete process.env.ANTHROPIC_API_KEY;
+    await anthropic("claude-opus-5-5");
+    assert.equal(server.got.at(-1)!.headers.authorization, "Bearer saved");
+    process.env.ANTHROPIC_API_KEY = "env";
+    await anthropic("claude-opus-5-5");
+    assert.equal(server.got.at(-1)!.headers.authorization, "Bearer env");
+  } finally {
+    server.close();
+    fs.rmSync(AUTH);
+  }
+});
+
+test("keys: OpenAI's keys go only to OpenAI, never to another server", async () => {
+  saveKeys({ openai: "saved-openai" });
+  const server = await openaiApi([chunks(delta({ content: "a" }, "stop")), chunks(delta({ content: "b" }, "stop"))]);
+  try {
+    delete process.env.CH_API_KEY;
+    process.env.OPENAI_API_KEY = "env-openai";
+    await openai("m").call(request(hi));
+    assert.equal(server.got.at(-1)!.headers.authorization, "Bearer none");
+    process.env.CH_API_KEY = "for-this-server";
+    await openai("m").call(request(hi));
+    assert.equal(server.got.at(-1)!.headers.authorization, "Bearer for-this-server");
+  } finally {
+    server.close();
+    fs.rmSync(AUTH);
+    delete process.env.OPENAI_API_KEY;
   }
 });

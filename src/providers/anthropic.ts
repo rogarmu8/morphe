@@ -1,5 +1,7 @@
-// Connector for the Anthropic Messages API. Credentials: `ant auth login`, or ANTHROPIC_API_KEY.
+// Connector for the Anthropic Messages API. Credentials: ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), else the key
+// `ch login` saved, else the `ant auth login` sign-in, which the SDK finds by itself.
 import Anthropic from "@anthropic-ai/sdk";
+import { stored } from "../auth.ts";
 import { EFFORT } from "../config.ts";
 import { type Connector, type Message, type Part, type Reply, Rejected } from "../connector.ts";
 
@@ -9,7 +11,8 @@ const STOP: Record<string, Reply["stop"]> = {
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 export default async function anthropic(model: string): Promise<Connector> {
-  const client = new Anthropic({ maxRetries: 5 });
+  const env = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN;
+  const client = new Anthropic({ apiKey: env ? undefined : stored("anthropic"), maxRetries: 5 });
   // What the model supports, from the Models API. If that can't be reached (through a proxy, say), ch assumes a
   // current model; set CH_WINDOW if its window isn't 1M tokens.
   const info: any = await client.models.retrieve(model, {},
