@@ -15,7 +15,7 @@ const USAGE = `ch: a coding agent with one tool, bash
   ch -s               list the sessions of every folder, and pick one by number
   ch --session <id>   continue a session by its id
   ch -p <message>     headless: do one task, print the reply, exit. With no message, it's read from stdin.
-  ch login [provider] log in to anthropic, openai, openrouter or deepseek: in the browser, or with an API key
+  ch login [provider] log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek
   ch logout [provider] remove a saved key
                       Exit status: 0 done, 1 error, 2 bad setup, 3 refused, 130 interrupted.
 

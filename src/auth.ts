@@ -2,8 +2,11 @@
 // readable only by you, and a provider uses its saved key when its environment variable isn't set. In the browser:
 // - Anthropic: ch runs Anthropic's own sign-in, `ant auth login`. It saves a sign-in that the Anthropic SDK reads by
 //   itself, so ch keeps nothing.
+// - OpenAI: Sign in with ChatGPT, OpenAI's sign-in for open-source apps, which bills your ChatGPT plan instead of an
+//   API account. Its token works only with the chatgpt provider (providers/chatgpt.ts) and lasts an hour; ch
+//   refreshes it with the refresh token (30 days, renewed at each refresh).
 // - OpenRouter: OpenRouter's sign-in for apps, which gives ch a key of your own.
-// - The others have no sign-in for apps like ch: the browser opens the page where you create a key, to paste here.
+// - DeepSeek has no sign-in for apps like ch: the browser opens the page where you create a key, to paste here.
 import { spawnSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -24,7 +27,14 @@ export const PROVIDERS: Record<string, { name: string; keys: string; model?: str
     baseURL: "https://api.deepseek.com" },
 };
 
-type Store = { model?: string; keys: Record<string, string> };
+// OpenAI's addresses for Sign in with ChatGPT (an object, so tests can point them at a stand-in).
+export const OPENAI = { auth: "https://auth.openai.com", api: "https://api.openai.com/v1" };
+const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+
+// chatgpt: the ChatGPT sign-in's tokens. chatgptClient and chatgptHost stay after a logout: OpenAI registers ch once
+// per machine (the host) and gives it a client id to sign in with from then on.
+type Tokens = { access: string; refresh: string; expires: number; email?: string };
+type Store = { model?: string; keys: Record<string, string>; chatgpt?: Tokens; chatgptClient?: string; chatgptHost?: string };
 function read(): Store {
   try { return { keys: {}, ...JSON.parse(fs.readFileSync(AUTH, "utf8")) }; } catch { return { keys: {} }; }
 }
@@ -52,6 +62,7 @@ export async function login(name?: string) {
     const p = PROVIDERS[id ?? ""];
     if (!id || !p) throw new Error(`pick one of: ${ids.join(", ")}`);
     const browser = id === "anthropic" ? "Anthropic's sign-in, with `ant auth login`"
+      : id === "openai" ? "Sign in with ChatGPT: uses your ChatGPT plan, with chatgpt/<model>"
       : id === "openrouter" ? "OpenRouter's sign-in" : "opens the page to create a key, then you paste it here";
     io.say(`  1. In the browser (${browser})\n  2. With an API key`);
     const how = await io.ask("How: ");
@@ -68,6 +79,13 @@ export async function login(name?: string) {
       console.log("Signed in. ch uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
       return;
     }
+    if (how === "1" && id === "openai") {
+      const models = await chatgptSignIn(io);
+      io.say(`Signed in${read().chatgpt?.email ? ` as ${read().chatgpt?.email}` : ""}. Models on your plan: ` +
+        (models.join(", ") || "(OpenAI didn't list them)"));
+      await offerDefault(io, "chatgpt", "ChatGPT", models[0]);
+      return;
+    }
     let key: string;
     if (how === "1" && id === "openrouter") key = await openrouter(io);
     else {
@@ -78,35 +96,41 @@ export async function login(name?: string) {
     }
     save((s) => { s.keys[id] = key; });
     io.say(`Saved to ${AUTH}`);
-
-    const current = defaultModel() ?? process.env.CH_MODEL ?? "anthropic/claude-opus-5-5";
-    if (current.startsWith(`${id}/`)) return;
-    const suggest = p.model ? `${id}/${p.model}` : "";
-    const answer = await io.ask(`ch uses ${current} by default. Use ${p.name} instead? Its model id` +
-      (suggest ? ` (Enter for ${suggest}, n to keep ${current}): ` : `, as ${id}/<model> (Enter to keep ${current}): `));
-    const model = answer === "n" || answer === "N" ? "" : answer || suggest;
-    if (!model) return;
-    const full = model.startsWith(`${id}/`) ? model : `${id}/${model}`;
-    save((s) => { s.model = full; });
-    io.say(`ch now uses ${full}${process.env.CH_MODEL ? " (CH_MODEL, which is set here, still wins)" : ""}.`);
+    await offerDefault(io, id, p.name, p.model);
   } finally {
     io.close();
   }
 }
 
+// Offers to make `provider` ch's default, with `model` suggested.
+async function offerDefault(io: Prompt, provider: string, name: string, model?: string) {
+  const current = defaultModel() ?? process.env.CH_MODEL ?? "anthropic/claude-opus-5-5";
+  if (current.startsWith(`${provider}/`)) return;
+  const suggest = model ? `${provider}/${model}` : "";
+  const answer = await io.ask(`ch uses ${current} by default. Use ${name} instead? Its model id` +
+    (suggest ? ` (Enter for ${suggest}, n to keep ${current}): ` : `, as ${provider}/<model> (Enter to keep ${current}): `));
+  const chosen = answer === "n" || answer === "N" ? "" : answer || suggest;
+  if (!chosen) return;
+  const full = chosen.startsWith(`${provider}/`) ? chosen : `${provider}/${chosen}`;
+  save((s) => { s.model = full; });
+  io.say(`ch now uses ${full}${process.env.CH_MODEL ? " (CH_MODEL, which is set here, still wins)" : ""}.`);
+}
+
 export async function logout(name?: string) {
   const io = prompt();
   try {
-    const ids = Object.keys(read().keys);
+    const ids = [...Object.keys(read().keys), ...(read().chatgpt ? ["chatgpt"] : [])];
+    const label = (p: string) => (p === "chatgpt" ? "ChatGPT sign-in" : `${PROVIDERS[p]?.name ?? p} key`);
     let id = name;
     if (!id) {
-      if (!ids.length) { io.say("No keys saved. (For Claude's browser sign-in: ant auth logout.)"); return; }
-      ids.forEach((p, i) => io.say(`  ${i + 1}. ${PROVIDERS[p]?.name ?? p}`));
+      if (!ids.length) { io.say("Nothing saved. (For Claude's browser sign-in: ant auth logout.)"); return; }
+      ids.forEach((p, i) => io.say(`  ${i + 1}. ${label(p)}`));
       id = ids[Number(await io.ask("Log out of: ")) - 1];
     }
-    if (!id || !ids.includes(id)) throw new Error(`no key saved for ${id ?? "that"}${id === "anthropic" ? " (for the browser sign-in: ant auth logout)" : ""}`);
-    save((s) => { delete s.keys[id]; if (s.model?.startsWith(`${id}/`)) delete s.model; });
-    io.say(`Removed the ${PROVIDERS[id]?.name ?? id} key.`);
+    if (!id || !ids.includes(id)) throw new Error(`nothing saved for ${id ?? "that"}${id === "anthropic" ? " (for the browser sign-in: ant auth logout)" : ""}`);
+    if (id === "chatgpt") await revoke(io);
+    save((s) => { if (id === "chatgpt") delete s.chatgpt; else delete s.keys[id]; if (s.model?.startsWith(`${id}/`)) delete s.model; });
+    io.say(`Removed the ${label(id)}.`);
   } finally {
     io.close();
   }
@@ -128,43 +152,159 @@ async function check(id: string, key: string, io: Prompt) {
   }
 }
 
-// OpenRouter's OAuth PKCE flow: the browser signs in and comes back to a server on this machine with a code, which
-// becomes a key. If the browser is on another machine, paste the address it ends on instead.
-async function openrouter(io: Prompt): Promise<string> {
+// An OAuth sign-in in the browser (with PKCE): opens the address `authorize` makes for a callback on this machine,
+// and returns what the browser comes back with. If the browser is on another machine, paste the address it ends on.
+async function browserSignIn(io: Prompt, authorize: (callback: string, challenge: string) => string) {
   const verifier = crypto.randomBytes(32).toString("base64url");
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-  const codeIn = (s: string) => { try { return new URL(s).searchParams.get("code") ?? ""; } catch { return s.trim(); } };
-  let gotCode!: (code: string) => void;
-  const fromBrowser = new Promise<string>((ok) => (gotCode = ok));
+  let back!: (q: URLSearchParams) => void;
+  const fromBrowser = new Promise<URLSearchParams>((ok) => (back = ok));
   const server = http.createServer((req, res) => {
-    const code = new URL(req.url ?? "/", "http://127.0.0.1").searchParams.get("code");
-    res.writeHead(200, { "content-type": "text/plain" }).end(code ? "Done: go back to ch." : "No code here.");
-    if (code) gotCode(code);
+    const q = new URL(req.url ?? "/", "http://127.0.0.1").searchParams;
+    const ok = q.has("code") || q.has("error");
+    res.writeHead(200, { "content-type": "text/plain" }).end(ok ? "Done: go back to ch." : "Nothing here.");
+    if (ok) back(q);
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const callback = `http://127.0.0.1:${(server.address() as any).port}/callback`;
-  open(`https://openrouter.ai/auth?${new URLSearchParams({ callback_url: callback, code_challenge: challenge,
-    code_challenge_method: "S256" })}`, io);
-  const pasted = io.ask("Waiting for the browser (or paste the address it ended on): ")
-    .then((s) => codeIn(s) || fromBrowser, () => fromBrowser);
+  open(authorize(callback, challenge), io);
+  const pasted = io.ask("Waiting for the browser (or paste the address it ended on): ").then((s) => {
+    if (!s) return fromBrowser;
+    try { return new URL(s).searchParams; } catch { return new URLSearchParams({ code: s }); }
+  }, () => fromBrowser);
   let timer!: NodeJS.Timeout;
   const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("no sign-in after 5 minutes")), 300_000)));
   try {
-    const code = await Promise.race([fromBrowser, pasted, late]);
+    const q = await Promise.race([fromBrowser, pasted, late]);
     io.say("");
-    const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: "S256" }),
-    });
-    const body: any = await res.json().catch(() => ({}));
-    if (!res.ok || typeof body.key !== "string") {
-      throw new Error(`OpenRouter didn't give a key (${res.status}${body.error?.message ? `: ${body.error.message}` : ""})`);
-    }
-    return body.key;
+    if (q.get("error")) throw new Error(`the sign-in was refused (${q.get("error_description") ?? q.get("error")})`);
+    return { q, callback, verifier };
   } finally {
     clearTimeout(timer);
     server.close();
   }
+}
+
+// OpenRouter's sign-in for apps: its code becomes a key of your own.
+async function openrouter(io: Prompt): Promise<string> {
+  const { q, verifier } = await browserSignIn(io, (callback, challenge) => `https://openrouter.ai/auth?${new URLSearchParams(
+    { callback_url: callback, code_challenge: challenge, code_challenge_method: "S256" })}`);
+  const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: q.get("code"), code_verifier: verifier, code_challenge_method: "S256" }),
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok || typeof body.key !== "string") {
+    throw new Error(`OpenRouter didn't give a key (${res.status}${body.error?.message ? `: ${body.error.message}` : ""})`);
+  }
+  return body.key;
+}
+
+// Sign in with ChatGPT, as OpenAI documents it for open-source apps
+// (https://developers.openai.com/siwc/token-sharing-open-source). The first sign-in on a machine registers ch:
+// OpenAI gives back a client id, which later sign-ins and refreshes use. Returns the models the plan offers.
+async function chatgptSignIn(io: Prompt): Promise<string[]> {
+  const s = read(), host = s.chatgptHost ?? `urn:uuid:${crypto.randomUUID()}`, known = s.chatgptClient;
+  const state = crypto.randomBytes(16).toString("hex"), nonce = crypto.randomBytes(16).toString("hex");
+  const { q, callback, verifier } = await browserSignIn(io, (redirect_uri, code_challenge) =>
+    `${OPENAI.auth}/api/accounts/authorize?${new URLSearchParams({
+      client_id: known ?? "dynamic_agent_client", ...(known ? {} : { agent_name_hint: "ch" }), ext_agent_host_id: host,
+      response_type: "code", redirect_uri, scope: SCOPES, resource: OPENAI.api, state, nonce, code_challenge,
+      code_challenge_method: "S256",
+    })}`);
+  if (q.get("state") !== state) throw new Error("the sign-in came back for another attempt: try again");
+  const client = q.get("client_id") ?? known;
+  if (!client || (known && client !== known)) throw new Error("OpenAI didn't say which client signed in");
+  const t = await tokenRequest({ grant_type: "authorization_code", client_id: client, code: q.get("code") ?? "",
+    code_verifier: verifier, redirect_uri: callback, resource: OPENAI.api });
+  const id = claims(t.id_token);
+  if (id.nonce !== nonce || ![id.aud].flat().includes(client)) throw new Error("OpenAI's sign-in didn't check out: try again");
+  save((s) => { s.chatgptHost = host; s.chatgptClient = client; });
+  if (!String(t.scope ?? "").split(" ").includes("chatgpt.tokens.use.direct")) {
+    throw new Error("signed in, but this ChatGPT account didn't allow its plan to be used in ch (an admin may need to " +
+      "allow it for a Business workspace). Log in with an API key instead, or try again and allow it.");
+  }
+  save((s) => { s.chatgpt = { ...tokens(t), email: id.email }; });
+  try {
+    const res = await fetch(`${OPENAI.api}/models`, { headers: { authorization: `Bearer ${t.access_token}` } });
+    const body: any = await res.json();
+    return (body.models ?? []).filter((m: any) => !m.visibility || m.visibility === "list").map((m: any) => m.slug).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+// The ChatGPT sign-in's access token for a request, refreshed when it's about to run out. One ch refreshes at a time
+// (each refresh replaces the refresh token, and the old one stops working), and a ch that waited uses the result.
+export async function chatgptToken(): Promise<string> {
+  const fresh = (t?: Tokens) => t && t.expires - Date.now() > 120_000;
+  if (fresh(read().chatgpt)) return read().chatgpt!.access;
+  return locked(async () => {
+    const s = read(), t = s.chatgpt;
+    if (!t || !s.chatgptClient) throw new Error("not signed in to ChatGPT: run ch login (OpenAI, in the browser)");
+    if (fresh(t)) return t.access;
+    let r: any;
+    try {
+      r = await tokenRequest({ grant_type: "refresh_token", client_id: s.chatgptClient, refresh_token: t.refresh,
+        resource: OPENAI.api });
+    } catch (e: any) {
+      if (e.status >= 500 || !e.status) throw e; // the network or OpenAI: worth retrying, and the sign-in stays
+      save((s) => void delete s.chatgpt);
+      throw new Error(`the ChatGPT sign-in has ended (${e.message}): run ch login again`);
+    }
+    save((s) => { s.chatgpt = { ...tokens(r), email: t.email }; });
+    return r.access_token as string;
+  });
+}
+
+async function tokenRequest(form: Record<string, string>): Promise<any> {
+  const res = await fetch(`${OPENAI.auth}/api/accounts/oauth/token`, {
+    method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form),
+  });
+  const body: any = await res.json().catch(() => ({}));
+  if (!res.ok || typeof body.access_token !== "string") {
+    throw Object.assign(new Error(`OpenAI: ${body.error_description ?? body.error ?? res.statusText} (${res.status})`),
+      { status: res.status });
+  }
+  return body;
+}
+
+const tokens = (t: any): Tokens =>
+  ({ access: t.access_token, refresh: t.refresh_token, expires: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
+
+// The claims of an ID token. It came straight from OpenAI over HTTPS, so ch reads it without checking its signature.
+function claims(jwt: unknown): any {
+  try { return JSON.parse(Buffer.from(String(jwt).split(".")[1], "base64url").toString()); } catch { return {}; }
+}
+
+// Ends the ChatGPT sign-in at OpenAI too, so the refresh token stops working.
+async function revoke(io: Prompt) {
+  const s = read();
+  try {
+    const config: any = await (await fetch(`${OPENAI.auth}/.well-known/openid-configuration`)).json();
+    const res = await fetch(config.revocation_endpoint, { method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: s.chatgpt!.refresh, token_type_hint: "refresh_token", client_id: s.chatgptClient ?? "" }) });
+    if (!res.ok) throw new Error(`${res.status}`);
+  } catch (e: any) {
+    io.say(`(couldn't end the sign-in at OpenAI: ${e.message}. To end it there, disconnect ch in ChatGPT's settings, ` +
+      "under Security and login.)");
+  }
+}
+
+// Runs `f` while holding ~/.ch/auth.json.lock. A lock older than 30 seconds is from a ch that died.
+async function locked<T>(f: () => Promise<T>): Promise<T> {
+  const lock = `${AUTH}.lock`;
+  fs.mkdirSync(path.dirname(AUTH), { recursive: true });
+  for (let waited = 0; ; waited += 100) {
+    try { fs.closeSync(fs.openSync(lock, "wx")); break; } catch (e: any) {
+      if (e.code !== "EEXIST") throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30_000) fs.rmSync(lock, { force: true }); } catch {}
+      if (waited > 40_000) throw new Error(`${lock} is held by another ch`);
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
+  }
+  try { return await f(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
 function open(url: string, io: Prompt) {

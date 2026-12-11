@@ -1,7 +1,7 @@
 # ch — coding harness
 
 A tiny, model-agnostic coding agent harness in TypeScript, inspired by [FreeHand](https://github.com/microsoft/FreeHand)
-and [pi](https://github.com/earendil-works/pi). About 1,250 lines of code (1,600 with comments), no build step.
+and [pi](https://github.com/earendil-works/pi). About 1,450 lines of code (1,800 with comments), no build step.
 
 **Give the model a shell, its own context, and a meter, and let it decide everything else.**
 
@@ -66,13 +66,17 @@ project), `3` (the model declined) or `130` (interrupted).
 | Provider | In the browser | With an API key |
 |---|---|---|
 | `anthropic` | Anthropic's own sign-in: ch runs `ant auth login` ([Anthropic's CLI](https://github.com/anthropics/anthropic-cli), installed separately), and the Anthropic SDK uses that sign-in by itself | paste a key |
+| `openai` | Sign in with ChatGPT, OpenAI's sign-in for open-source apps: ch then uses your ChatGPT plan (Go, Plus, Pro or Business), with `chatgpt/<model>` | paste a key (billed to your API account), with `openai/<model>` |
 | `openrouter` | OpenRouter's sign-in for apps, which gives ch a key of your own | paste a key |
-| `openai`, `deepseek` | they have no sign-in for apps like ch: this opens the page where you create a key, and you paste it | paste a key |
+| `deepseek` | it has no sign-in for apps like ch: this opens the page where you create a key, and you paste it | paste a key |
 
-ch checks a pasted key with the provider before saving it. Keys go in `~/.ch/auth.json`, readable only by you (if
-`~/.ch` is a git repository, keep that file out of it). `ch logout [provider]` removes a key; for the browser sign-in
-to Anthropic, it's `ant auth logout`. ch doesn't use the sign-ins of Claude's or ChatGPT's apps: those are for their
-own apps.
+ch checks a pasted key with the provider before saving it. Keys and the ChatGPT sign-in go in `~/.ch/auth.json`,
+readable only by you (if `~/.ch` is a git repository, keep that file out of it). The ChatGPT sign-in lasts an hour at a
+time and ch renews it, for up to 30 days of not using it. `ch logout [provider]` removes a key; `ch logout chatgpt` ends
+the ChatGPT sign-in, at OpenAI too; for the browser sign-in to Anthropic, it's `ant auth logout`.
+
+A Claude subscription (Pro, Max...) can't be used: Anthropic allows it only in its own apps, so ch never borrows
+Claude Code's sign-in. A ChatGPT plan can, through OpenAI's sign-in for apps; ch doesn't borrow Codex's either.
 
 An environment variable wins over a saved key: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`,
 `OPENROUTER_API_KEY`, or `CH_API_KEY` for any of them.
@@ -85,6 +89,7 @@ An environment variable wins over a saved key: `ANTHROPIC_API_KEY`, `OPENAI_API_
 ```bash
 CH_MODEL=anthropic/claude-sonnet-5-5 ch
 CH_MODEL=openai/<model> ch
+CH_MODEL=chatgpt/<model> ch                 # your ChatGPT plan: ch login lists its models
 CH_MODEL=deepseek/deepseek-flash ch
 CH_MODEL=openrouter/<vendor>/<model> ch
 
@@ -358,7 +363,7 @@ down to the folder ch runs in.
 | File | What it is | Replaceable |
 |---|---|---|
 | `src/connector.ts` | **the model abstraction**: the message format, the `Connector` interface, `connect()` | no |
-| `src/providers/*.ts` | one connector per provider API (`deepseek.ts` and `openrouter.ts` are `openai.ts` with their address) | yes, and you can add more |
+| `src/providers/*.ts` | one connector per provider API (`deepseek.ts` and `openrouter.ts` are `openai.ts` with their address; `chatgpt.ts` is OpenAI's Responses API, for the ChatGPT plan) | yes, and you can add more |
 | `src/context.ts` | **the context layer**: the transcript, edits, notes, the meter, the summary swap | yes |
 | `src/loop.ts` | the agent loop and the last-resort summary; display goes through a `UI` interface | yes |
 | `src/tools.ts` | the tools: `{ spec, run }` entries | yes |
@@ -370,7 +375,7 @@ down to the folder ch runs in.
 | `src/trust.ts` | finds the project's root, and asks before using the project's own files | no |
 | `src/overrides.ts` | the override layers | no |
 | `src/main.ts` | the entry point: the command line, `ch -s`, `ch login`, trust, overrides, then the CLI | no |
-| `src/auth.ts` | `ch login` and `ch logout`, and the saved keys the providers read | no |
+| `src/auth.ts` | `ch login` and `ch logout`, the saved keys the providers read, and the ChatGPT sign-in's tokens | no |
 | `bin/ch.js` | the `ch` command: strips ch's types when installed in `node_modules`, then runs `main.ts` | no |
 
 ### Adding a model connector

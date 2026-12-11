@@ -24,7 +24,8 @@ async function api(answer: (path: string, body: any) => Answer) {
   const server = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const body = raw ? JSON.parse(raw) : undefined;
+    let body: any = raw || undefined;
+    try { body = JSON.parse(raw); } catch {} // a form stays text
     got.push({ path: req.url!, body, headers: req.headers });
     const a = answer(req.url!, body);
     res.writeHead(a.status ?? 200, { "content-type": a.type });
@@ -297,5 +298,96 @@ test("keys: OpenAI's keys go only to OpenAI, never to another server", async () 
     server.close();
     fs.rmSync(AUTH);
     delete process.env.OPENAI_API_KEY;
+  }
+});
+
+// ---- ChatGPT plan (Sign in with ChatGPT) -----------------------------------------------------------------------
+const { OPENAI } = await import("../src/auth.ts");
+const { default: chatgpt } = await import("../src/providers/chatgpt.ts");
+function signedIn(expires: number) {
+  fs.mkdirSync(path.dirname(AUTH), { recursive: true });
+  fs.writeFileSync(AUTH, JSON.stringify({ keys: {}, chatgptClient: "oaiapp_1", chatgptHost: "urn:uuid:x",
+    chatgpt: { access: "access-1", refresh: "refresh-1", expires } }));
+}
+const events = (...evs: object[]) => sse(evs.map((e: any) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`));
+const completed = (output: object[], usage = { input_tokens: 100, input_tokens_details: { cached_tokens: 60 }, output_tokens: 7 }) =>
+  ({ type: "response.completed", response: { model: "gpt-x", status: "completed", output, usage } });
+
+test("chatgpt: the history goes as Responses input (store false, stream true), and text, calls and usage come back", async () => {
+  signedIn(Date.now() + 3_600_000);
+  const server = await api(() => events({ type: "response.output_text.delta", delta: "on it" }, completed([
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "on it" }] },
+    { type: "function_call", call_id: "call_9", name: "bash", arguments: '{"command":"ls"}' },
+  ])));
+  OPENAI.api = `${server.url}/v1`;
+  try {
+    let shown = "";
+    const history: Message[] = [...hi,
+      { role: "assistant", content: [{ type: "text", text: "sure" }, { type: "tool_call", id: "call_1", name: "bash", input: { command: "pwd" } }] },
+      { role: "user", content: [{ type: "tool_result", id: "call_1", output: "/app" }, { type: "text", text: "go" }] }];
+    const reply = await chatgpt("gpt-x").call({ ...request(history), onText: (d) => (shown += d) });
+    const sent = server.got[0];
+    assert.equal(sent.path, "/v1/responses");
+    assert.equal(sent.headers.authorization, "Bearer access-1");
+    assert.equal(sent.body.store, false);
+    assert.equal(sent.body.stream, true);
+    assert.equal(sent.body.instructions, "sys");
+    assert.deepEqual(sent.body.input, [
+      { role: "user", content: [{ type: "input_text", text: "hi" }] },
+      { role: "assistant", content: "sure" },
+      { type: "function_call", call_id: "call_1", name: "bash", arguments: '{"command":"pwd"}' },
+      { type: "function_call_output", call_id: "call_1", output: "/app" },
+      { role: "user", content: [{ type: "input_text", text: "go" }] },
+    ]);
+    assert.deepEqual(sent.body.tools[0], { type: "function", strict: false, name: "bash", description: "d", parameters: { type: "object", properties: {} } });
+    assert.equal(shown, "on it");
+    assert.deepEqual(reply.content, [{ type: "text", text: "on it" }, { type: "tool_call", id: "call_9", name: "bash", input: { command: "ls" } }]);
+    assert.equal(reply.stop, "tool_use");
+    assert.deepEqual(reply.usage, { input: 40, cacheRead: 60, cacheWrite: 0, output: 7 });
+  } finally {
+    server.close();
+  }
+});
+
+test("chatgpt: a token about to run out is refreshed and the new refresh token kept; a refused refresh ends the sign-in", async () => {
+  signedIn(Date.now() + 1000);
+  let refresh = json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 });
+  const server = await api((path) => path.includes("/oauth/token") ? refresh : events(completed([])));
+  OPENAI.auth = server.url;
+  OPENAI.api = `${server.url}/v1`;
+  try {
+    await chatgpt("gpt-x").call(request(hi));
+    const form = Object.fromEntries(new URLSearchParams(String(server.got[0].body)));
+    assert.equal(server.got[0].path, "/api/accounts/oauth/token");
+    assert.deepEqual(form, { grant_type: "refresh_token", client_id: "oaiapp_1", refresh_token: "refresh-1", resource: OPENAI.api });
+    assert.equal(server.got[1].headers.authorization, "Bearer access-2");
+    const saved = JSON.parse(fs.readFileSync(AUTH, "utf8")).chatgpt;
+    assert.equal(saved.refresh, "refresh-2", "each refresh replaces the refresh token");
+
+    signedIn(Date.now() + 1000);
+    refresh = json({ error: "invalid_grant" }, 400);
+    await assert.rejects(chatgpt("gpt-x").call(request(hi)), /run ch login again/);
+    assert.equal(JSON.parse(fs.readFileSync(AUTH, "utf8")).chatgpt, undefined);
+  } finally {
+    server.close();
+  }
+});
+
+test("chatgpt: a used-up plan is a plain error, not retried; a refused request is Rejected", async () => {
+  signedIn(Date.now() + 3_600_000);
+  const answers = [
+    json({ error: { code: "subscription_sharing_usage_limit_exceeded", message: "limit", type: "x" } }, 429),
+    json({ error: { code: "subscription_sharing_unsupported_capability", message: "no", param: "tools", type: "x" } }, 400),
+  ];
+  const server = await api(() => answers.shift()!);
+  OPENAI.api = `${server.url}/v1`;
+  try {
+    const limit = await chatgpt("gpt-x").call(request(hi)).catch((e) => e);
+    assert.match(limit.message, /chatgpt\.com\/settings\/usage/);
+    assert.equal(limit.status, undefined, "no status: ch doesn't retry it");
+    assert.equal(server.got.length, 1, "the SDK didn't retry it either");
+    await assert.rejects(chatgpt("gpt-x").call(request(hi)), Rejected);
+  } finally {
+    server.close();
   }
 });
