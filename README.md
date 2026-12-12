@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="112" alt="morphe"></p>
+
 # morphe
 
 **A morphic coding harness.** morphe ships with only a heart: one loop, one shell, a short prompt. In each project,

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="morphe">
+  <!-- a blob mid-morph: a drop buds off its shoulder -->
+  <g fill="#F48FB8">
+    <path d="M58 22C84 16 108 34 110 62C112 90 92 112 63 113C35 114 14 95 14 67C14 42 32 26 58 22Z"/>
+    <circle cx="103" cy="25" r="12"/>
+    <path d="M84 24C90 26 92 22 94 18L108 33C103 35 100 38 98 44C94 34 90 30 84 24Z"/>
+  </g>
+  <ellipse cx="40" cy="42" rx="11" ry="6" fill="#FFD6E7" transform="rotate(-35 40 42)"/>
+  <circle cx="99" cy="21" r="3.5" fill="#FFD6E7"/>
+  <!-- the heart is a prompt -->
+  <path d="M42 54L59 68L42 82" fill="none" stroke="#4A1D35" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M66 84H85" stroke="#4A1D35" stroke-width="9" stroke-linecap="round"/>
+</svg>
