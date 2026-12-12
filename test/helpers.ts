@@ -1,4 +1,4 @@
-// Shared by the tests: throwaway folders, a HOME with the scripted model installed, and ways to run ch.
+// Shared by the tests: throwaway folders, a HOME with the scripted model installed, and ways to run morphe.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,10 +14,10 @@ export function setHome(dir: string) {
   return () => { for (const [k, v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
 }
 
-// A fresh, empty folder (its real path, as ch sees it).
-export const tmp = (name = "t") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `ch-${name}-`)));
+// A fresh, empty folder (its real path, as morphe sees it).
+export const tmp = (name = "t") => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `morphe-${name}-`)));
 
-// Writes files under root, e.g. { ".ch/tools.ts": "..." }.
+// Writes files under root, e.g. { ".morphe/tools.ts": "..." }.
 export function write(root: string, files: Record<string, string>) {
   for (const [file, text] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -26,26 +26,26 @@ export function write(root: string, files: Record<string, string>) {
   return root;
 }
 
-// A HOME with the scripted model installed as your own provider: CH_MODEL=fake/<script>.
+// A HOME with the scripted model installed as your own provider: MORPHE_MODEL=fake/<script>.
 export const home = () =>
-  write(tmp("home"), { ".ch/providers/fake.ts": fs.readFileSync(path.join(import.meta.dirname, "fake-provider.ts"), "utf8") });
+  write(tmp("home"), { ".morphe/providers/fake.ts": fs.readFileSync(path.join(import.meta.dirname, "fake-provider.ts"), "utf8") });
 
 type Run = { home: string; cwd: string; env?: Record<string, string>; input?: string };
 
-// The environment ch runs in: nothing from the developer's own settings or keys.
+// The environment morphe runs in: nothing from the developer's own settings or keys.
 function env({ home, env = {} }: Run) {
-  const clean = Object.entries(process.env).filter(([k]) => !/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k));
+  const clean = Object.entries(process.env).filter(([k]) => !/^(MORPHE_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k));
   return { ...Object.fromEntries(clean), HOME: home, USERPROFILE: home, ...env }; // Windows' home is USERPROFILE
 }
 
-// Runs ch to the end.
-export function ch(args: string[], run: Run) {
+// Runs morphe to the end.
+export function morphe(args: string[], run: Run) {
   const r = spawnSync(process.execPath, ["--no-warnings", MAIN, ...args],
     { cwd: run.cwd, env: env(run), input: run.input ?? "", encoding: "utf8", timeout: 30_000 });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-// Starts ch and returns at once; `exited` resolves with its exit code.
+// Starts morphe and returns at once; `exited` resolves with its exit code.
 export function start(args: string[], run: Run): { child: ChildProcess; exited: Promise<number | null> } {
   const child = spawn(process.execPath, ["--no-warnings", MAIN, ...args], { cwd: run.cwd, env: env(run), stdio: "pipe" });
   return { child, exited: new Promise((resolve) => child.on("exit", (code) => resolve(code))) };
@@ -67,6 +67,6 @@ export function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-export const sessions = (home: string) => fs.readdirSync(path.join(home, ".ch", "sessions"));
-export const sessionFile = (home: string, id: string, file: string) => path.join(home, ".ch", "sessions", id, file);
+export const sessions = (home: string) => fs.readdirSync(path.join(home, ".morphe", "sessions"));
+export const sessionFile = (home: string, id: string, file: string) => path.join(home, ".morphe", "sessions", id, file);
 export const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));

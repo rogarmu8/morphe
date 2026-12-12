@@ -1,9 +1,9 @@
 {
-  "name": "ch",
+  "name": "morphe",
   "version": "0.1.0",
-  "description": "A tiny coding agent harness: one loop, one bash tool, a transcript the model edits, and every file overridable.",
+  "description": "A morphic coding harness: one loop and one bash tool, which the model shapes to each project by overriding its own files.",
   "scripts": {
-    "start": "node --no-warnings bin/ch.js",
+    "start": "node --no-warnings bin/morphe.js",
     "test": "node --no-warnings --test test/*.test.ts",
     "check": "tsc"
   },
@@ -18,7 +18,8 @@
   },
   "type": "module",
   "bin": {
-    "ch": "bin/ch.js"
+    "morphe": "bin/morphe.js",
+    "mo": "bin/morphe.js"
   },
   "engines": {
     "node": ">=22.18"

@@ -1,10 +1,10 @@
-// The project and trust. A project's own files steer ch: AGENTS.md and .agents/ instruct the model, and .ch/ is code
-// that runs as you. So the first time ch meets them in a project, it asks before using them, and it asks again
-// whenever anything in .ch/ changes (the answers are kept in ~/.ch/trusted.json). Your own ~/.agents/ and ~/.ch/ need
-// no trust. A headless run can't ask, so it stops instead, unless CH_TRUST=1 (for CI, on code you've reviewed).
+// The project and trust. A project's own files steer morphe: AGENTS.md and .agents/ instruct the model, and .morphe/ is code
+// that runs as you. So the first time morphe meets them in a project, it asks before using them, and it asks again
+// whenever anything in .morphe/ changes (the answers are kept in ~/.morphe/trusted.json). Your own ~/.agents/ and ~/.morphe/ need
+// no trust. A headless run can't ask, so it stops instead, unless MORPHE_TRUST=1 (for CI, on code you've reviewed).
 //
-// The project is the git repository ch is started in (in its root or any folder below), or else the folder itself.
-// Its .ch/ is in its root; AGENTS.md and .agents/ are read in every folder from the root down to where ch runs.
+// The project is the git repository morphe is started in (in its root or any folder below), or else the folder itself.
+// Its .morphe/ is in its root; AGENTS.md and .agents/ are read in every folder from the root down to where morphe runs.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +13,7 @@ import readline from "node:readline/promises";
 import { replacements } from "./overrides.ts";
 import { writeAtomic } from "./sessions.ts";
 
-const STORE = path.join(os.homedir(), ".ch", "trusted.json");
+const STORE = path.join(os.homedir(), ".morphe", "trusted.json");
 
 // The project's root: the nearest folder at or above `cwd` with a .git, below your home folder (which may be a
 // dotfiles repository, not a project); else `cwd` itself.
@@ -31,33 +31,33 @@ export function projectDirs(root: string, cwd: string): string[] {
   return dirs;
 }
 
-// Whether ch may use the project's own files: AGENTS.md and .agents/ from `root` down to `cwd`, and root/.ch/.
+// Whether morphe may use the project's own files: AGENTS.md and .agents/ from `root` down to `cwd`, and root/.morphe/.
 export async function trusted(root: string, cwd: string, headless: boolean): Promise<boolean> {
-  if (root === os.homedir()) return false; // there, .agents/ and .ch/ are your own, global ones
+  if (root === os.homedir()) return false; // there, .agents/ and .morphe/ are your own, global ones
   const found = [
     ...projectDirs(root, cwd).flatMap((d) => ["AGENTS.md", ".agents/"].map((f) => path.join(path.relative(root, d), f))),
-    ".ch/",
+    ".morphe/",
   ].filter((f) => fs.existsSync(path.join(root, f)));
   if (!found.length) return false; // nothing to trust
-  const code = codeHash(path.join(root, ".ch"));
+  const code = codeHash(path.join(root, ".morphe"));
   let store: Record<string, string> = {};
   try { store = JSON.parse(fs.readFileSync(STORE, "utf8")); } catch {}
-  if (store[root] === code || process.env.CH_TRUST === "1") return true;
+  if (store[root] === code || process.env.MORPHE_TRUST === "1") return true;
 
-  const files = replacements(path.join(root, ".ch"));
+  const files = replacements(path.join(root, ".morphe"));
   const replacing = files.length ? ` (replacing ${files.join(", ")})` : "";
   const what = root in store
-    ? `the code in ${path.join(root, ".ch")} changed since you trusted it${replacing}`
+    ? `the code in ${path.join(root, ".morphe")} changed since you trusted it${replacing}`
     : `${root} has its own ${found.join(", ")}${replacing}: its instructions steer the model, and its code runs as you`;
   if (headless || !process.stdin.isTTY)
-    throw new Error(`${what}.\n[ch] Run ch here once interactively to review it, or set CH_TRUST=1.`);
+    throw new Error(`${what}.\n[morphe] Run morphe here once interactively to review it, or set MORPHE_TRUST=1.`);
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on("SIGINT", () => process.exit(130));
-  const answer = await rl.question(`[ch] ${what}.\nTrust it? [y/N] `).catch(() => ""); // Ctrl-D: no
+  const answer = await rl.question(`[morphe] ${what}.\nTrust it? [y/N] `).catch(() => ""); // Ctrl-D: no
   rl.close();
   if (!/^y/i.test(answer)) {
-    console.log("[ch] going on without this project's own files");
+    console.log("[morphe] going on without this project's own files");
     return false;
   }
   store[root] = code;
@@ -66,7 +66,7 @@ export async function trusted(root: string, cwd: string, headless: boolean): Pro
   return true;
 }
 
-// A hash of everything in a .ch/ folder: the overrides, the files they import, their packages.
+// A hash of everything in a .morphe/ folder: the overrides, the files they import, their packages.
 export function codeHash(dir: string): string {
   const hash = crypto.createHash("sha256");
   let files: string[] = [];

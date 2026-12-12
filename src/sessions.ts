@@ -1,13 +1,13 @@
 // Where sessions live. Every session of every project is in one place, so any of them can be found and continued:
 //
-//   ~/.ch/sessions/<id>/transcript.json   the model's context (context.ts manages it)
-//   ~/.ch/sessions/<id>/meta.json         the project folder, the title and the meter
-//   ~/.ch/sessions/<id>/out/              the full output of every command
-//   ~/.ch/sessions/<id>/lock              the pid of the ch that has the session open
-//   ~/.ch/records/<id>.jsonl              the permanent record: every message, edit and summary, one event per line,
+//   ~/.morphe/sessions/<id>/transcript.json   the model's context (context.ts manages it)
+//   ~/.morphe/sessions/<id>/meta.json         the project folder, the title and the meter
+//   ~/.morphe/sessions/<id>/out/              the full output of every command
+//   ~/.morphe/sessions/<id>/lock              the pid of the morphe that has the session open
+//   ~/.morphe/records/<id>.jsonl              the permanent record: every message, edit and summary, one event per line,
 //                                         append-only, kept apart so the context stays the model's to manage
 //
-// A session id starts with its start time, so sorting ids sorts sessions by age. `ch -s` lists them all to pick one
+// A session id starts with its start time, so sorting ids sorts sessions by age. `morphe -s` lists them all to pick one
 // (at the end of this file). main.ts loads this file before the overrides are in place, so it imports nothing that can
 // be replaced.
 import fs from "node:fs";
@@ -15,8 +15,8 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 
-export const SESSIONS = path.join(os.homedir(), ".ch", "sessions");
-export const RECORDS = path.join(os.homedir(), ".ch", "records");
+export const SESSIONS = path.join(os.homedir(), ".morphe", "sessions");
+export const RECORDS = path.join(os.homedir(), ".morphe", "records");
 
 export type Meta = {
   cwd: string; title: string;
@@ -26,7 +26,7 @@ export type Meta = {
 export type Session = { id: string; dir: string; transcript: string; meta: string; out: string; record: string; fresh: boolean };
 
 // open: a session id, "latest" (the newest session in `cwd`), or undefined for a new session.
-// The session stays locked until ch exits: two ch's on one session would overwrite each other's transcript.
+// The session stays locked until morphe exits: two morphe's on one session would overwrite each other's transcript.
 export function openSession(cwd: string, open?: string): Session {
   const id = open === "latest" ? list().find((s) => s.meta.cwd === cwd)?.id : open;
   if (id && !fs.existsSync(paths(id).transcript)) throw new Error(`no session ${id}`);
@@ -83,7 +83,7 @@ function paths(id: string) {
 
 const newId = () => `${new Date().toISOString().replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 6)}`;
 
-// The lock file holds the pid of the ch that has the session open; a lock whose ch is gone is taken over. When ch
+// The lock file holds the pid of the morphe that has the session open; a lock whose morphe is gone is taken over. When morphe
 // exits, it lets go of the lock, and removes the session if nothing was said in it.
 function lock(s: Session) {
   const file = path.join(s.dir, "lock");
@@ -92,7 +92,7 @@ function lock(s: Session) {
     catch (e: any) { if (e.code !== "EEXIST" || tries > 1) throw e; }
     const pid = Number(readJson(file));
     if (pid && pid !== process.pid && alive(pid))
-      throw new Error(`session ${s.id} is open in another ch (pid ${pid}); if it isn't, delete ${file}`);
+      throw new Error(`session ${s.id} is open in another morphe (pid ${pid}); if it isn't, delete ${file}`);
     fs.rmSync(file, { force: true });
   }
   process.on("exit", () => {
@@ -105,19 +105,19 @@ function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch (e: any) { return e.code === "EPERM"; }
 }
 
-// ---- ch -s --------------------------------------------------------------------------------------------------------
+// ---- morphe -s --------------------------------------------------------------------------------------------------------
 // Every session, newest last and numbered from it (1 is the one used last); you type the number of the one to open.
 export async function pickSession(): Promise<string | null> {
-  if (!process.stdin.isTTY) throw new Error(`ch -s needs a terminal (the sessions are in ${SESSIONS})`);
+  if (!process.stdin.isTTY) throw new Error(`morphe -s needs a terminal (the sessions are in ${SESSIONS})`);
   const all = list();
-  if (!all.length) { console.log("[ch] no sessions yet"); return null; }
+  if (!all.length) { console.log("[morphe] no sessions yet"); return null; }
   for (let i = all.length - 1; i >= 0; i--) {
     const { meta, updated } = all[i];
     console.log(`${String(i + 1).padStart(4)}  ${stamp(updated)}  ${short(meta.cwd).padEnd(24)}  ${meta.title.slice(0, 80)}`);
   }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on("SIGINT", () => process.exit(130));
-  const answer = (await rl.question("[ch] which one? (Enter cancels) ").catch(() => "")).trim();
+  const answer = (await rl.question("[morphe] which one? (Enter cancels) ").catch(() => "")).trim();
   rl.close();
   if (!answer) return null;
   const chosen = all[Number(answer) - 1];

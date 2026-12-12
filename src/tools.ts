@@ -1,6 +1,6 @@
 // The tools. There is one, bash: from it the model builds whatever the task needs.
 // A tool is a spec the model sees and a run function that returns text. To add one, add it to `tools`, or extend
-// them in ~/.ch/tools.ts or a project's .ch/tools.ts (see overrides.ts).
+// them in ~/.morphe/tools.ts or a project's .morphe/tools.ts (see overrides.ts).
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,8 +8,8 @@ import { BASH, DEFAULT_TIMEOUT_S, HIDDEN_ENV, MAX_OUTPUT } from "./config.ts";
 import type { ToolSpec } from "./connector.ts";
 
 const WINDOWS = process.platform === "win32";
-const NO_BASH = "[ch] there's no bash to run this in, so nothing ran. On Windows, ch uses Git Bash, from Git for Windows \
-(https://git-scm.com/downloads/win); CH_BASH can point at another bash.exe. Tell the user.";
+const NO_BASH = "[morphe] there's no bash to run this in, so nothing ran. On Windows, morphe uses Git Bash, from Git for Windows \
+(https://git-scm.com/downloads/win); MORPHE_BASH can point at another bash.exe. Tell the user.";
 
 export type Tool = {
   spec: ToolSpec;
@@ -17,14 +17,14 @@ export type Tool = {
   run(input: any, ctx: { cwd: string; outFile: string; signal: AbortSignal }): Promise<string>;
 };
 
-// A command's process group: what a timeout, Ctrl-C or ch's exit kills. On Linux and macOS it's the group the command
+// A command's process group: what a timeout, Ctrl-C or morphe's exit kills. On Linux and macOS it's the group the command
 // leads (detached), and a job it leaves in the background (nohup CMD &) stays in it. Windows has no groups, but Git
 // Bash has its own: each command writes its bash's id there ($$, which is also its group's) to `idFile`, and kills go
 // through Git Bash's kill, the only one that reaches a background job (it isn't in the command's Windows process tree).
 type Group = { pid: number; idFile: string };
 
-// The groups of ch's commands that still have something running: the command, or a job it left in the background.
-// When ch exits, they go with it, so a server the model started doesn't outlive the session and keep its port.
+// The groups of morphe's commands that still have something running: the command, or a job it left in the background.
+// When morphe exits, they go with it, so a server the model started doesn't outlive the session and keep its port.
 const running = new Set<Group>();
 process.on("exit", () => running.forEach(killGroup));
 
@@ -43,17 +43,17 @@ const bash: Tool = {
   },
 
   run(input, { cwd, outFile, signal }) {
-    if (typeof input?.command !== "string") return Promise.resolve("[ch] bash: `command` must be a string; nothing ran");
+    if (typeof input?.command !== "string") return Promise.resolve("[morphe] bash: `command` must be a string; nothing ran");
     shell ??= findBash() ?? false;
     if (!shell) return Promise.resolve(NO_BASH);
     const timeout = Math.min(Number(input.timeout_s) > 0 ? Number(input.timeout_s) : DEFAULT_TIMEOUT_S, 86_400);
     running.forEach((group) => groupAlive(group) || forget(group)); // groups whose jobs have all ended
     const env = { ...process.env };
-    // ch's API keys are left out, so they don't end up in logs or test runs by accident. That hides them from no
-    // command that goes looking: they're in ch's own environment (/proc), and `ch login`'s are in ~/.ch/auth.json.
+    // morphe's API keys are left out, so they don't end up in logs or test runs by accident. That hides them from no
+    // command that goes looking: they're in morphe's own environment (/proc), and `morphe login`'s are in ~/.morphe/auth.json.
     for (const name of HIDDEN_ENV) delete env[name];
 
-    // Output goes to a file rather than a pipe, so a background job that keeps it open can't make ch wait.
+    // Output goes to a file rather than a pipe, so a background job that keeps it open can't make morphe wait.
     const fd = fs.openSync(outFile, "w");
     // detached: the command gets its own process group and no terminal, so a timeout or Ctrl-C kills everything it
     // started, and a command that waits for input fails instead of hanging. (On Windows: its own console, hidden.)
@@ -108,9 +108,9 @@ function forget(group: Group) {
 const bashId = (file: string) => { try { return Number(fs.readFileSync(file, "utf8").trim()) || 0; } catch { return 0; } };
 const inBash = (command: string) => spawnSync(shell || "bash", ["-c", command], { stdio: "ignore", windowsHide: true }).status;
 
-// The bash commands run in, found on the first command: CH_BASH, else bash. On Windows that's Git Bash, next to git
+// The bash commands run in, found on the first command: MORPHE_BASH, else bash. On Windows that's Git Bash, next to git
 // or where Git's installer puts it, and never the bash.exe in System32 or WindowsApps: that one is WSL's, which would
-// run the commands in Linux, where ch's paths don't exist.
+// run the commands in Linux, where morphe's paths don't exist.
 let shell: string | false | undefined;
 function findBash(): string | undefined {
   if (BASH || !WINDOWS) return BASH || "bash";
@@ -126,7 +126,7 @@ function findBash(): string | undefined {
 }
 
 // The output, or its head and tail if it's long (the middle stays in the file). Only those parts are read, so a
-// command that prints gigabytes doesn't fill ch's memory.
+// command that prints gigabytes doesn't fill morphe's memory.
 function readOutput(file: string) {
   try {
     const size = fs.statSync(file).size, half = Math.floor(MAX_OUTPUT / 2);
@@ -135,8 +135,8 @@ function readOutput(file: string) {
     fs.readSync(fd, head, 0, half, 0);
     fs.readSync(fd, tail, 0, half, size - half);
     fs.closeSync(fd);
-    return `${head}\n[ch] … ${size - 2 * half} bytes cut; the full output is in ${file} …\n${tail}`;
+    return `${head}\n[morphe] … ${size - 2 * half} bytes cut; the full output is in ${file} …\n${tail}`;
   } catch (e: any) {
-    return `[ch] the output can't be read: ${e.message}`;
+    return `[morphe] the output can't be read: ${e.message}`;
   }
 }

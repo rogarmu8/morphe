@@ -1,34 +1,35 @@
 #!/usr/bin/env -S node --no-warnings
 // The entry point. It reads the command line, finds the session (-s lists them), finds the project and decides
 // whether its own files are trusted (trust.ts), and puts the overrides in place (overrides.ts). Only then does it load
-// the rest of ch (cli.ts), so every import sees the right version. Nothing imported here can be replaced.
+// the rest of morphe (cli.ts), so every import sees the right version. Nothing imported here can be replaced.
 import fs from "node:fs";
 import type { Options } from "./cli.ts";
 import { install } from "./overrides.ts";
 import { folderOf, pickSession } from "./sessions.ts";
 import { projectDirs, projectRoot, trusted } from "./trust.ts";
 
-const USAGE = `ch: a coding agent with one tool, bash
+const USAGE = `morphe: a morphic coding harness, one loop and one tool (bash), that the model shapes to each project.
+mo is the same command, shorter.
 
-  ch [message]        start a session, sending the message first if there is one
-  ch -c [message]     continue the last session in this folder
-  ch -s               list the sessions of every folder, and pick one by number
-  ch --session <id>   continue a session by its id
-  ch -p <message>     headless: do one task, print the reply, exit. With no message, it's read from stdin.
-                      Exit status: 0 done, 1 error, 2 bad setup, 3 refused, 130 interrupted.
-  ch login [provider] log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek
-  ch logout [provider]
-                      remove a saved key, or end the ChatGPT sign-in (chatgpt)
-  ch model            pick the model and its thinking level from the providers you're logged in to
-  ch model <provider>/<model> [low|medium|high|xhigh|max|default]
-                      set them directly
+  morphe [message]          start a session, sending the message first if there is one
+  morphe -c [message]       continue the last session in this folder
+  morphe -s                 list the sessions of every folder, and pick one by number
+  morphe --session <id>     continue a session by its id
+  morphe -p <message>       headless: do one task, print the reply, exit. With no message, it's read from stdin.
+                            Exit status: 0 done, 1 error, 2 bad setup, 3 refused, 130 interrupted.
+  morphe login [provider]   log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek
+  morphe logout [provider]  remove a saved key, or end the ChatGPT sign-in (chatgpt)
+  morphe model              pick the model and its thinking level from the providers you're logged in to
+  morphe model <provider>/<model> [low|medium|high|xhigh|max|default]
+                            set them directly
 
-In a session, type / for commands: /login, /logout, /model, /help, /exit.
+In a session, type / for commands: /login, /logout, /model, /help, /exit. Type /skill:morph to shape morphe to the project.
 
-Settings are environment variables: CH_MODEL, CH_EFFORT, CH_WINDOW, CH_COMPACT_AT, CH_BASE_URL, CH_API_KEY, CH_TRUST, CH_BASH.`;
+Settings are environment variables: MORPHE_MODEL, MORPHE_EFFORT, MORPHE_WINDOW, MORPHE_COMPACT_AT, MORPHE_BASE_URL,
+MORPHE_API_KEY, MORPHE_TRUST, MORPHE_BASH.`;
 
 const fail = (message: string): never => {
-  console.error(`[ch] ${message}`);
+  console.error(`[morphe] ${message}`);
   process.exit(2);
 };
 
@@ -53,7 +54,7 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "-s") pick = true;
   else if (a === "--session") opts.session = args[++i] ?? fail("--session needs a session id");
   else if (a === "-h" || a === "--help") { console.log(USAGE); process.exit(0); }
-  else if (a.startsWith("-")) fail(`unknown option ${a} (see ch --help)`);
+  else if (a.startsWith("-")) fail(`unknown option ${a} (see morphe --help)`);
   else words.push(a);
 }
 opts.message = words.join(" ").trim();
@@ -62,7 +63,7 @@ try {
   if (pick) opts.session = (await pickSession()) ?? process.exit(0);
   if (opts.session && opts.session !== "latest") process.chdir(folderOf(opts.session)); // a session runs in its folder
   if (opts.headless && !opts.message && !process.stdin.isTTY) opts.message = fs.readFileSync(0, "utf8").trim();
-  if (opts.headless && !opts.message) fail('-p needs a message: ch -p "fix the failing test"');
+  if (opts.headless && !opts.message) fail('-p needs a message: morphe -p "fix the failing test"');
   const cwd = process.cwd(), root = projectRoot(cwd), project = await trusted(root, cwd, opts.headless);
   if (project) opts.dirs = projectDirs(root, cwd);
   install(root, project);

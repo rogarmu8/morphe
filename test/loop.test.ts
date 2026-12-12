@@ -9,7 +9,7 @@ import type { Connector, Message, Reply, Request } from "../src/connector.ts";
 import type { Agent } from "../src/loop.ts";
 import { alive, pidOf, setHome, tmp, until } from "./helpers.ts";
 
-setHome(tmp("home")); // before ch's files read it
+setHome(tmp("home")); // before morphe's files read it
 const { Context } = await import("../src/context.ts");
 const { Rejected } = await import("../src/connector.ts");
 const { ask } = await import("../src/loop.ts");
@@ -194,11 +194,11 @@ test("Ctrl-C while a reply streams in: what came before it is dropped, not taken
   assert.equal(s.agent.ctx.meta.turn, 0);
 });
 
-test("ch's keys and tokens are cut out of tool output, from the environment or saved by ch login", async () => {
+test("morphe's keys and tokens are cut out of tool output, from the environment or saved by morphe login", async () => {
   const env = "sk-env-0123456789abcdef", saved = "sk-saved-0123456789abcdef", token = "chatgpt-access-0123456789";
   process.env.DEEPSEEK_API_KEY = env;
-  fs.mkdirSync(path.join(os.homedir(), ".ch"), { recursive: true });
-  fs.writeFileSync(path.join(os.homedir(), ".ch", "auth.json"),
+  fs.mkdirSync(path.join(os.homedir(), ".morphe"), { recursive: true });
+  fs.writeFileSync(path.join(os.homedir(), ".morphe", "auth.json"),
     JSON.stringify({ keys: { openrouter: saved, x: "short" }, chatgpt: { access: token, refresh: "", expires: 0 } }));
   try {
     const s = scripted();
@@ -206,15 +206,15 @@ test("ch's keys and tokens are cut out of tool output, from the environment or s
     await go(s.agent);
     const output = JSON.stringify(records(s.agent).filter((e) => e.message?.role === "user"));
     assert.ok(![env, saved, token].some((secret) => output.includes(secret)));
-    assert.match(output, /a \[ch: secret hidden\] b \[ch: secret hidden\] c \[ch: secret hidden\] d short/);
+    assert.match(output, /a \[morphe: secret hidden\] b \[morphe: secret hidden\] c \[morphe: secret hidden\] d short/);
     if (process.platform !== "win32") assert.equal(fs.statSync(path.dirname(s.agent.ctx.session.dir)).mode & 0o777, 0o700);
   } finally {
     delete process.env.DEEPSEEK_API_KEY;
-    fs.rmSync(path.join(os.homedir(), ".ch", "auth.json"));
+    fs.rmSync(path.join(os.homedir(), ".morphe", "auth.json"));
   }
 });
 
-test("calls left without results (ch was stopped) are answered when the session continues", async () => {
+test("calls left without results (morphe was stopped) are answered when the session continues", async () => {
   const s = scripted();
   s.agent.ctx.messages.push({ role: "user", content: [{ type: "text", text: "go" }] },
     { role: "assistant", content: [{ type: "tool_call", id: "x1", name: "bash", input: { command: "true" } }] });
@@ -223,7 +223,7 @@ test("calls left without results (ch was stopped) are answered when the session 
   s.steps.push(say("ok"));
   await go(resumed, "next");
   assert.deepEqual(s.sent[0].at(-1)!.content.slice(0, 2), [
-    { type: "tool_result", id: "x1", output: "[ch] no result: ch stopped before this finished" },
+    { type: "tool_result", id: "x1", output: "[morphe] no result: morphe stopped before this finished" },
     { type: "text", text: "next" },
   ]);
 });
@@ -292,10 +292,10 @@ test("'latest' is the newest session in a folder; a live lock keeps others out, 
   said(newer, "newer");
   assert.equal(openSession(cwd, "latest").id, newer.session.id);
 
-  const other = spawn("sleep", ["30"]); // stands in for another ch
+  const other = spawn("sleep", ["30"]); // stands in for another morphe
   await until(() => other.pid !== undefined);
   fs.writeFileSync(path.join(older.session.dir, "lock"), String(other.pid));
-  assert.throws(() => new Context(cwd, older.session.id, 1000), /open in another ch/);
+  assert.throws(() => new Context(cwd, older.session.id, 1000), /open in another morphe/);
   other.kill("SIGKILL");
   await until(() => other.exitCode !== null || other.signalCode !== null);
   assert.equal(new Context(cwd, older.session.id, 1000).meta.title, "older");

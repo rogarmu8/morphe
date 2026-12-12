@@ -1,13 +1,13 @@
-// `ch model`: pick the model and its thinking level from numbered lists, of the models of every provider you're logged
-// in to. The choice goes in ~/.ch/settings.json; CH_MODEL and CH_EFFORT still win over it. `ch login` ends here too.
-//   ch model                          pick from the lists
-//   ch model deepseek/deepseek-flash high   set them directly ("default" for the provider's thinking level)
+// `morphe model`: pick the model and its thinking level from numbered lists, of the models of every provider you're logged
+// in to. The choice goes in ~/.morphe/settings.json; MORPHE_MODEL and MORPHE_EFFORT still win over it. `morphe login` ends here too.
+//   morphe model                          pick from the lists
+//   morphe model deepseek/deepseek-flash high   set them directly ("default" for the provider's thinking level)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chatgptSignedIn, chatgptToken, OPENAI, PROVIDERS, prompt, type Prompt, stored } from "./auth.ts";
 
-export const SETTINGS = path.join(os.homedir(), ".ch", "settings.json");
+export const SETTINGS = path.join(os.homedir(), ".morphe", "settings.json");
 export const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULT_MODEL = "anthropic/claude-opus-5-5";
 
@@ -29,7 +29,7 @@ export async function model(name?: string, level?: string, given?: Prompt) {
     if (!/^[\w-]+\/\S+$/.test(name)) throw new Error("the model goes as <provider>/<model>, e.g. deepseek/deepseek-flash");
     if (level && level !== "default" && !LEVELS.includes(level)) throw new Error(`the thinking level is one of: default, ${LEVELS.join(", ")}`);
     saveSettings((s) => { s.model = name; s.effort = level && level !== "default" ? level : undefined; });
-    (given?.say ?? console.log)(`ch now uses ${describe(name, settings().effort)}.${overridden()}`);
+    (given?.say ?? console.log)(`morphe now uses ${describe(name, settings().effort)}.${overridden()}`);
     return;
   }
   const io = given ?? prompt();
@@ -39,14 +39,14 @@ export async function model(name?: string, level?: string, given?: Prompt) {
 // The numbered lists. `only`: one provider's models (after logging in to it). Enter keeps the current model.
 export async function pick(io: Prompt, only?: string) {
   const s = settings(), current = s.model ?? DEFAULT_MODEL;
-  io.say(`ch uses ${describe(current, s.effort)}.${overridden()} Looking up the models you can use...`);
+  io.say(`morphe uses ${describe(current, s.effort)}.${overridden()} Looking up the models you can use...`);
   const out: string[] = [];
   const found = await Promise.all(Object.entries(LISTS).filter(([p]) => !only || p === only).map(async ([p, list]) => {
     try { return await list(); } catch (e: any) { if (e !== OUT) io.say(`  ${p}: ${e.message}`); else out.push(p); return []; }
   }));
-  if (out.length && !only) io.say(`  Not logged in to: ${out.join(", ")} (ch login, or /login in ch)`);
+  if (out.length && !only) io.say(`  Not logged in to: ${out.join(", ")} (morphe login, or /login in morphe)`);
   const all = found.flat();
-  if (!all.length) { io.say("No models to pick from: log in with ch login (or /login in ch)."); return; }
+  if (!all.length) { io.say("No models to pick from: log in with morphe login (or /login in morphe)."); return; }
 
   let shown = all, chosen: Choice | undefined;
   while (!chosen) {
@@ -74,12 +74,12 @@ export async function pick(io: Prompt, only?: string) {
     if (a && a !== "0" && !effort) throw new Error("pick a number from the list");
   }
   saveSettings((s) => { s.model = chosen.model; s.effort = effort; });
-  io.say(`ch now uses ${describe(chosen.model, effort)}.${overridden()}`);
+  io.say(`morphe now uses ${describe(chosen.model, effort)}.${overridden()}`);
 }
 
 const describe = (m: string, effort?: string) => `${m}${effort ? `, thinking ${effort}` : ""}`;
-const overridden = () => [process.env.CH_MODEL && " CH_MODEL is set here, and wins.", process.env.CH_EFFORT &&
-  " CH_EFFORT is set here, and wins."].filter(Boolean).join("");
+const overridden = () => [process.env.MORPHE_MODEL && " MORPHE_MODEL is set here, and wins.", process.env.MORPHE_EFFORT &&
+  " MORPHE_EFFORT is set here, and wins."].filter(Boolean).join("");
 
 // ---- what each provider offers ---------------------------------------------------------------------------------
 // levels: the thinking levels the model takes ([] for none); left out when the provider doesn't say, and then
@@ -130,7 +130,7 @@ const LISTS: Record<string, () => Promise<Choice[]>> = {
     const res = await fetch(`${PROVIDERS.openrouter.baseURL}/models`);
     if (!res.ok) throw new Error(`couldn't list the models (${res.status})`);
     const body: any = await res.json();
-    // Only the ones that take tools: ch's work is all tool calls.
+    // Only the ones that take tools: morphe's work is all tool calls.
     return (body.data ?? []).filter((m: any) => m.supported_parameters?.includes("tools")).map((m: any) => ({
       model: `openrouter/${m.id}`, levels: m.supported_parameters.includes("reasoning") ? undefined : [],
     }));

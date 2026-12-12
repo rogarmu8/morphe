@@ -8,7 +8,7 @@ import type { Message, Request } from "../src/connector.ts";
 import { setHome, tmp } from "./helpers.ts";
 
 setHome(tmp("home"));
-for (const k of Object.keys(process.env)) if (/^(CH_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(MORPHE_|ANTHROPIC_|OPENAI_|DEEPSEEK_|OPENROUTER_)/.test(k)) delete process.env[k];
 const { Rejected } = await import("../src/connector.ts");
 const { default: anthropic } = await import("../src/providers/anthropic.ts");
 const { default: openai } = await import("../src/providers/openai.ts");
@@ -107,7 +107,7 @@ test("anthropic: asks the Models API what the model supports, and sends only tha
   }
 });
 
-test("anthropic: without the Models API (a proxy, say), ch assumes a current model", async () => {
+test("anthropic: without the Models API (a proxy, say), morphe assumes a current model", async () => {
   const server = await anthropicApi((path) => path.startsWith("/v1/models/")
     ? json({ type: "error", error: { type: "not_found_error", message: "no" } }, 404)
     : claude("x", [{ type: "text", text: "ok" }]));
@@ -164,7 +164,7 @@ test("anthropic: if the API rejects fallbacks, they're left out from then on; no
   }
 });
 
-test("anthropic: a 400 or 413 is Rejected, so ch can undo an edit or summarize", async () => {
+test("anthropic: a 400 or 413 is Rejected, so morphe can undo an edit or summarize", async () => {
   let status = 400;
   const server = await anthropicApi((path) => path.startsWith("/v1/models/") ? modelInfo("claude-opus-5-5", 1_000_000, 128_000)
     : json({ type: "error", error: { type: "invalid_request_error", message: "bad" } }, status));
@@ -185,8 +185,8 @@ const delta = (d: object, finish: string | null = null) =>
 
 async function openaiApi(answers: Answer[]) {
   const server = await api(() => answers.shift()!);
-  process.env.CH_BASE_URL = `${server.url}/v1`;
-  process.env.CH_API_KEY = "test";
+  process.env.MORPHE_BASE_URL = `${server.url}/v1`;
+  process.env.MORPHE_API_KEY = "test";
   return server;
 }
 
@@ -276,14 +276,14 @@ test("openai: reasoning is kept, and goes back only to the model that wrote it, 
   }
 });
 
-// ---- Keys saved by `ch login` ----------------------------------------------------------------------------------
+// ---- Keys saved by `morphe login` ----------------------------------------------------------------------------------
 const { AUTH } = await import("../src/auth.ts");
 const saveKeys = (keys: Record<string, string>) => {
   fs.mkdirSync(path.dirname(AUTH), { recursive: true });
   fs.writeFileSync(AUTH, JSON.stringify({ keys }));
 };
 
-test("keys: a key saved by ch login is used, and the environment's wins over it", async () => {
+test("keys: a key saved by morphe login is used, and the environment's wins over it", async () => {
   saveKeys({ anthropic: "saved" });
   const server = await anthropicApi(() => modelInfo("claude-opus-5-5", 1_000_000, 128_000));
   try {
@@ -303,11 +303,11 @@ test("keys: OpenAI's keys go only to OpenAI, never to another server", async () 
   saveKeys({ openai: "saved-openai" });
   const server = await openaiApi([chunks(delta({ content: "a" }, "stop")), chunks(delta({ content: "b" }, "stop"))]);
   try {
-    delete process.env.CH_API_KEY;
+    delete process.env.MORPHE_API_KEY;
     process.env.OPENAI_API_KEY = "env-openai";
     await openai("m").call(request(hi));
     assert.equal(server.got.at(-1)!.headers.authorization, "Bearer none");
-    process.env.CH_API_KEY = "for-this-server";
+    process.env.MORPHE_API_KEY = "for-this-server";
     await openai("m").call(request(hi));
     assert.equal(server.got.at(-1)!.headers.authorization, "Bearer for-this-server");
   } finally {
@@ -382,7 +382,7 @@ test("chatgpt: a token about to run out is refreshed and the new refresh token k
 
     signedIn(Date.now() + 1000);
     refresh = json({ error: "invalid_grant" }, 400);
-    await assert.rejects(chatgpt("gpt-x").call(request(hi)), /run ch login again/);
+    await assert.rejects(chatgpt("gpt-x").call(request(hi)), /run morphe login again/);
     assert.equal(JSON.parse(fs.readFileSync(AUTH, "utf8")).chatgpt, undefined);
   } finally {
     server.close();
@@ -400,7 +400,7 @@ test("chatgpt: a used-up plan is a plain error, not retried; a refused request i
   try {
     const limit = await chatgpt("gpt-x").call(request(hi)).catch((e) => e);
     assert.match(limit.message, /chatgpt\.com\/settings\/usage/);
-    assert.equal(limit.status, undefined, "no status: ch doesn't retry it");
+    assert.equal(limit.status, undefined, "no status: morphe doesn't retry it");
     assert.equal(server.got.length, 1, "the SDK didn't retry it either");
     await assert.rejects(chatgpt("gpt-x").call(request(hi)), Rejected);
   } finally {

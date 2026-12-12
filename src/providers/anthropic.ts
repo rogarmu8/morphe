@@ -1,5 +1,5 @@
 // Connector for the Anthropic Messages API. Credentials: ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), else the key
-// `ch login` saved, else the `ant auth login` sign-in, which the SDK finds by itself.
+// `morphe login` saved, else the `ant auth login` sign-in, which the SDK finds by itself.
 import Anthropic from "@anthropic-ai/sdk";
 import { stored } from "../auth.ts";
 import { EFFORT } from "../config.ts";
@@ -13,13 +13,13 @@ const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 export default async function anthropic(model: string): Promise<Connector> {
   const env = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN;
   const client = new Anthropic({ apiKey: env ? undefined : stored("anthropic"), maxRetries: 5 });
-  // What the model supports, from the Models API. If that can't be reached (through a proxy, say), ch assumes a
-  // current model; set CH_WINDOW if its window isn't 1M tokens.
+  // What the model supports, from the Models API. If that can't be reached (through a proxy, say), morphe assumes a
+  // current model; set MORPHE_WINDOW if its window isn't 1M tokens.
   const info: any = await client.models.retrieve(model, {},
     { maxRetries: 0, timeout: 10_000, headers: { "anthropic-beta": FALLBACK_BETA } }).catch(() => null);
   const caps = info?.capabilities;
   // A refused request is retried on a fallback model, within the same request, when the model has fallback models
-  // (the Models API lists them when asked with the beta). Should the API reject that, ch stops asking for it.
+  // (the Models API lists them when asked with the beta). Should the API reject that, morphe stops asking for it.
   let fallbacks = info?.allowed_fallback_models?.length > 0;
 
   const connector: Connector = {
@@ -95,6 +95,6 @@ function fromAnthropic(b: any): Part[] {
     case "fallback": // where another model took over; kept for the API, which checks the thinking around it
       return [{ type: "thinking", text: `[${b.from?.model} declined; ${b.to?.model} took over]`, provider: "anthropic", raw: b }];
     case "tool_use": return [{ type: "tool_call", id: b.id, name: b.name, input: b.input }];
-    default: return []; // block types ch doesn't use
+    default: return []; // block types morphe doesn't use
   }
 }

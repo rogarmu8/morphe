@@ -1,12 +1,12 @@
-// Logins. `ch login` asks which provider, then how: in the browser, or with an API key. Keys go in ~/.ch/auth.json,
+// Logins. `morphe login` asks which provider, then how: in the browser, or with an API key. Keys go in ~/.morphe/auth.json,
 // readable only by you, and a provider uses its saved key when its environment variable isn't set. In the browser:
-// - Anthropic: ch runs Anthropic's own sign-in, `ant auth login`. It saves a sign-in that the Anthropic SDK reads by
-//   itself, so ch keeps nothing.
+// - Anthropic: morphe runs Anthropic's own sign-in, `ant auth login`. It saves a sign-in that the Anthropic SDK reads by
+//   itself, so morphe keeps nothing.
 // - OpenAI: Sign in with ChatGPT, OpenAI's sign-in for open-source apps, which bills your ChatGPT plan instead of an
-//   API account. Its token works only with the chatgpt provider (providers/chatgpt.ts) and lasts an hour; ch
+//   API account. Its token works only with the chatgpt provider (providers/chatgpt.ts) and lasts an hour; morphe
 //   refreshes it with the refresh token (30 days, renewed at each refresh).
-// - OpenRouter: OpenRouter's sign-in for apps, which gives ch a key of your own.
-// - DeepSeek has no sign-in for apps like ch: the browser opens the page where you create a key, to paste here.
+// - OpenRouter: OpenRouter's sign-in for apps, which gives morphe a key of your own.
+// - DeepSeek has no sign-in for apps like morphe: the browser opens the page where you create a key, to paste here.
 import { spawnSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -17,7 +17,7 @@ import readline from "node:readline";
 import { Writable } from "node:stream";
 import { pick, saveSettings, settings } from "./models.ts";
 
-export const AUTH = path.join(os.homedir(), ".ch", "auth.json");
+export const AUTH = path.join(os.homedir(), ".morphe", "auth.json");
 
 // keys: where to create a key; baseURL: the API, for the OpenAI-compatible ones.
 export const PROVIDERS: Record<string, { name: string; keys: string; baseURL?: string }> = {
@@ -31,7 +31,7 @@ export const PROVIDERS: Record<string, { name: string; keys: string; baseURL?: s
 export const OPENAI = { auth: "https://auth.openai.com", api: "https://api.openai.com/v1" };
 const SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 
-// chatgpt: the ChatGPT sign-in's tokens. chatgptClient and chatgptHost stay after a logout: OpenAI registers ch once
+// chatgpt: the ChatGPT sign-in's tokens. chatgptClient and chatgptHost stay after a logout: OpenAI registers morphe once
 // per machine (the host) and gives it a client id to sign in with from then on.
 type Tokens = { access: string; refresh: string; expires: number; email?: string };
 type Store = { keys: Record<string, string>; chatgpt?: Tokens; chatgptClient?: string; chatgptHost?: string };
@@ -48,11 +48,11 @@ function save(change: (s: Store) => void) {
 }
 
 export const stored = (provider: string): string | undefined => read().keys[provider];
-// Everything secret `ch login` saved: the keys and the ChatGPT sign-in's tokens (loop.ts keeps them out of the context).
+// Everything secret `morphe login` saved: the keys and the ChatGPT sign-in's tokens (loop.ts keeps them out of the context).
 export const savedSecrets = (): string[] => { const s = read(); return [...Object.values(s.keys), s.chatgpt?.access ?? "", s.chatgpt?.refresh ?? ""]; };
 export const chatgptSignedIn = () => !!read().chatgpt;
 
-// io: where the questions go; ch's own prompt in a session (/login), else the terminal's.
+// io: where the questions go; morphe's own prompt in a session (/login), else the terminal's.
 export async function login(name?: string, given?: Prompt) {
   const io = given ?? prompt();
   try {
@@ -75,10 +75,10 @@ export async function login(name?: string, given?: Prompt) {
       const r = io.handOver(() => spawnSync("ant", ["auth", "login"], { stdio: "inherit" })); // `ant` reads the terminal itself
       if (r.error) throw new Error("Anthropic's sign-in needs its CLI, `ant`, which isn't installed. Install it " +
         "(macOS: brew install anthropics/tap/ant; with Go: go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest; " +
-        "or a release from https://github.com/anthropics/anthropic-cli/releases), then run ch login again.");
+        "or a release from https://github.com/anthropics/anthropic-cli/releases), then run morphe login again.");
       if (r.status !== 0) throw new Error("`ant auth login` didn't finish");
       if (stored("anthropic")) save((s) => void delete s.keys.anthropic); // a saved key would win over the sign-in
-      io.say("Signed in. ch uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
+      io.say("Signed in. morphe uses this sign-in for Claude unless ANTHROPIC_API_KEY is set.");
       await pick(io, "anthropic");
       return;
     }
@@ -151,7 +151,7 @@ async function browserSignIn(io: Prompt, authorize: (callback: string, challenge
   const server = http.createServer((req, res) => {
     const q = new URL(req.url ?? "/", "http://127.0.0.1").searchParams;
     const ok = q.has("code") || q.has("error");
-    res.writeHead(200, { "content-type": "text/plain" }).end(ok ? "Done: go back to ch." : "Nothing here.");
+    res.writeHead(200, { "content-type": "text/plain" }).end(ok ? "Done: go back to morphe." : "Nothing here.");
     if (ok) back(q);
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -193,14 +193,14 @@ async function openrouter(io: Prompt): Promise<string> {
 }
 
 // Sign in with ChatGPT, as OpenAI documents it for open-source apps
-// (https://developers.openai.com/siwc/token-sharing-open-source). The first sign-in on a machine registers ch:
+// (https://developers.openai.com/siwc/token-sharing-open-source). The first sign-in on a machine registers morphe:
 // OpenAI gives back a client id, which later sign-ins and refreshes use.
 async function chatgptSignIn(io: Prompt) {
   const s = read(), host = s.chatgptHost ?? `urn:uuid:${crypto.randomUUID()}`, known = s.chatgptClient;
   const state = crypto.randomBytes(16).toString("hex"), nonce = crypto.randomBytes(16).toString("hex");
   const { q, callback, verifier } = await browserSignIn(io, (redirect_uri, code_challenge) =>
     `${OPENAI.auth}/api/accounts/authorize?${new URLSearchParams({
-      client_id: known ?? "dynamic_agent_client", ...(known ? {} : { agent_name_hint: "ch" }), ext_agent_host_id: host,
+      client_id: known ?? "dynamic_agent_client", ...(known ? {} : { agent_name_hint: "morphe" }), ext_agent_host_id: host,
       response_type: "code", redirect_uri, scope: SCOPES, resource: OPENAI.api, state, nonce, code_challenge,
       code_challenge_method: "S256",
     })}`);
@@ -213,20 +213,20 @@ async function chatgptSignIn(io: Prompt) {
   if (id.nonce !== nonce || ![id.aud].flat().includes(client)) throw new Error("OpenAI's sign-in didn't check out: try again");
   save((s) => { s.chatgptHost = host; s.chatgptClient = client; });
   if (!String(t.scope ?? "").split(" ").includes("chatgpt.tokens.use.direct")) {
-    throw new Error("signed in, but this ChatGPT account didn't allow its plan to be used in ch (an admin may need to " +
+    throw new Error("signed in, but this ChatGPT account didn't allow its plan to be used in morphe (an admin may need to " +
       "allow it for a Business workspace). Log in with an API key instead, or try again and allow it.");
   }
   save((s) => { s.chatgpt = { ...tokens(t), email: id.email }; });
 }
 
-// The ChatGPT sign-in's access token for a request, refreshed when it's about to run out. One ch refreshes at a time
-// (each refresh replaces the refresh token, and the old one stops working), and a ch that waited uses the result.
+// The ChatGPT sign-in's access token for a request, refreshed when it's about to run out. One morphe refreshes at a time
+// (each refresh replaces the refresh token, and the old one stops working), and a morphe that waited uses the result.
 export async function chatgptToken(): Promise<string> {
   const fresh = (t?: Tokens) => t && t.expires - Date.now() > 120_000;
   if (fresh(read().chatgpt)) return read().chatgpt!.access;
   return locked(async () => {
     const s = read(), t = s.chatgpt;
-    if (!t || !s.chatgptClient) throw new Error("not signed in to ChatGPT: run ch login (OpenAI, in the browser)");
+    if (!t || !s.chatgptClient) throw new Error("not signed in to ChatGPT: run morphe login (OpenAI, in the browser)");
     if (fresh(t)) return t.access;
     let r: any;
     try {
@@ -235,7 +235,7 @@ export async function chatgptToken(): Promise<string> {
     } catch (e: any) {
       if (e.status >= 500 || !e.status) throw e; // the network or OpenAI: worth retrying, and the sign-in stays
       save((s) => void delete s.chatgpt);
-      throw new Error(`the ChatGPT sign-in has ended (${e.message}): run ch login again`);
+      throw new Error(`the ChatGPT sign-in has ended (${e.message}): run morphe login again`);
     }
     save((s) => { s.chatgpt = { ...tokens(r), email: t.email }; });
     return r.access_token as string;
@@ -257,7 +257,7 @@ async function tokenRequest(form: Record<string, string>): Promise<any> {
 const tokens = (t: any): Tokens =>
   ({ access: t.access_token, refresh: t.refresh_token, expires: Date.now() + (Number(t.expires_in) || 3600) * 1000 });
 
-// The claims of an ID token. It came straight from OpenAI over HTTPS, so ch reads it without checking its signature.
+// The claims of an ID token. It came straight from OpenAI over HTTPS, so morphe reads it without checking its signature.
 function claims(jwt: unknown): any {
   try { return JSON.parse(Buffer.from(String(jwt).split(".")[1], "base64url").toString()); } catch { return {}; }
 }
@@ -272,12 +272,12 @@ async function revoke(io: Prompt) {
       body: new URLSearchParams({ token: s.chatgpt!.refresh, token_type_hint: "refresh_token", client_id: s.chatgptClient ?? "" }) });
     if (!res.ok) throw new Error(`${res.status}`);
   } catch (e: any) {
-    io.say(`(couldn't end the sign-in at OpenAI: ${e.message}. To end it there, disconnect ch in ChatGPT's settings, ` +
+    io.say(`(couldn't end the sign-in at OpenAI: ${e.message}. To end it there, disconnect morphe in ChatGPT's settings, ` +
       "under Security and login.)");
   }
 }
 
-// Runs `f` while holding ~/.ch/auth.json.lock. A lock older than 30 seconds is from a ch that died.
+// Runs `f` while holding ~/.morphe/auth.json.lock. A lock older than 30 seconds is from a morphe that died.
 async function locked<T>(f: () => Promise<T>): Promise<T> {
   const lock = `${AUTH}.lock`;
   fs.mkdirSync(path.dirname(AUTH), { recursive: true });
@@ -285,7 +285,7 @@ async function locked<T>(f: () => Promise<T>): Promise<T> {
     try { fs.closeSync(fs.openSync(lock, "wx")); break; } catch (e: any) {
       if (e.code !== "EEXIST") throw e;
       try { if (Date.now() - fs.statSync(lock).mtimeMs > 30_000) fs.rmSync(lock, { force: true }); } catch {}
-      if (waited > 40_000) throw new Error(`${lock} is held by another ch`);
+      if (waited > 40_000) throw new Error(`${lock} is held by another morphe`);
       await new Promise((ok) => setTimeout(ok, 100));
     }
   }

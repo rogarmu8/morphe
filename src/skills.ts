@@ -9,15 +9,15 @@
 // As in pi, the system prompt lists each skill's name, description and path and nothing more; the model reads SKILL.md
 // with bash when a task matches. `/skill:<name> [request]` loads one yourself. A skill whose frontmatter says
 // `disable-model-invocation: true` is yours alone: it isn't listed, so only /skill: loads it.
-// Skills live with the other files meant for the model, not in .ch/ (which only configures the harness):
-// ch's own (skills/ next to src/, such as morph), then ~/.agents/skills/ (yours), then the project's (if trusted), from
-// its root down to where ch runs: on a name clash, the last one found wins.
+// Skills live with the other files meant for the model, not in .morphe/ (which only configures the harness):
+// morphe's own (skills/ next to src/, such as morph), then ~/.agents/skills/ (yours), then the project's (if trusted), from
+// its root down to where morphe runs: on a name clash, the last one found wins.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ch's own skills, such as morph.
+// morphe's own skills, such as morph.
 export const BUNDLED = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills");
 
 export type Skill = { name: string; description: string; path: string; manual?: boolean }; // manual: only /skill: loads it
@@ -40,7 +40,7 @@ export function expandSkillCommand(text: string, skills: Skill[]): string {
   const m = text.match(/^\/skill:(\S+)\s*([\s\S]*)$/);
   if (!m) return text;
   const skill = skills.find((s) => s.name === m[1]);
-  if (!skill) return `${text}\n\n[ch] there is no skill named ${m[1]}`;
+  if (!skill) return `${text}\n\n[morphe] there is no skill named ${m[1]}`;
   const body = fs.readFileSync(skill.path, "utf8").replace(FRONTMATTER, "").trim();
   return `<skill name="${skill.name}" location="${skill.path}">\nReferences are relative to ${path.dirname(skill.path)}.` +
     `\n\n${body}\n</skill>${m[2] ? `\n\n${m[2]}` : ""}`;

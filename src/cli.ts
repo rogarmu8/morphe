@@ -1,5 +1,5 @@
-// The command line interface: the REPL, or one headless task (-p), and how ch's work looks in a terminal.
-// main.ts calls run() once the session, the trust decision and the overrides are settled. To give ch another
+// The command line interface: the REPL, or one headless task (-p), and how morphe's work looks in a terminal.
+// main.ts calls run() once the session, the trust decision and the overrides are settled. To give morphe another
 // interface, replace this file: ask() in loop.ts is the whole agent.
 import type { EventEmitter } from "node:events";
 import readline from "node:readline";
@@ -31,7 +31,7 @@ export async function run(opts: Options) {
       out.write(`\n${dim(name === "bash" ? `$ ${input?.command}` : `${name} ${JSON.stringify(input)}`)}\n`);
     },
     toolEnd: (result) => out.write(dim(result.trimEnd().split("\n").slice(-8).join("\n")) + "\n"),
-    notice: (text) => out.write(`\n${dim(`[ch] ${text}`)}\n`),
+    notice: (text) => out.write(`\n${dim(`[morphe] ${text}`)}\n`),
     turnEnd: (meter) => out.write(`\n${dim(meter)}\n`),
   };
 
@@ -41,7 +41,7 @@ export async function run(opts: Options) {
     model = await connect(MODEL).catch((e) => (opts.headless ? Promise.reject(e) : unusable(MODEL, e)));
     ctx = new Context(process.cwd(), opts.session, WINDOW ?? model.window);
   } catch (e: any) {
-    console.error(`[ch] ${e.message}`);
+    console.error(`[morphe] ${e.message}`);
     process.exit(2);
   }
   const skills = findSkills(opts.dirs);
@@ -63,17 +63,17 @@ export async function run(opts: Options) {
       process.stdout.write(text + "\n");
       exit({ done: 0, refused: 3, interrupted: 130 }[status]);
     } catch (e: any) {
-      console.error(`\n[ch] ${running.signal.aborted ? "interrupted" : `error: ${e.message}`}`);
+      console.error(`\n[morphe] ${running.signal.aborted ? "interrupted" : `error: ${e.message}`}`);
       exit(running.signal.aborted ? 130 : 1);
     }
     return;
   }
 
   const overrides = active();
-  out.write(dim(`ch · ${model.name} · ${skills.length} skill${skills.length === 1 ? "" : "s"}` +
+  out.write(dim(`morphe · ${model.name} · ${skills.length} skill${skills.length === 1 ? "" : "s"}` +
     `${overrides.length ? ` · overrides: ${overrides.join(", ")}` : ""}\n` +
     `${ctx.session.fresh ? "new session" : `continuing "${ctx.meta.title.slice(0, 60)}"`} · ${ctx.session.dir}\n` +
-    `/ for commands (/login, /model, /help) · Ctrl-C interrupts, Ctrl-D exits · ch -s picks a session\n`));
+    `/ for commands (/login, /model, /help) · Ctrl-C interrupts, Ctrl-D exits · morphe -s picks a session\n`));
   // The output goes through `muted`, so a hidden answer (an API key for /login) isn't echoed.
   let muted = false;
   const output = Object.defineProperty(new Writable({
@@ -85,7 +85,7 @@ export async function run(opts: Options) {
   rl.on("SIGINT", () => (running ? interrupt() : exit(0)));
   const input = inputQueue(rl);
 
-  // The questions /login and /model ask, at ch's own prompt. Ctrl-C while one waits ends the command.
+  // The questions /login and /model ask, at morphe's own prompt. Ctrl-C while one waits ends the command.
   const io = (signal: AbortSignal): Prompt => ({
     say: (line) => out.write(line + "\n"),
     async ask(question, hidden = false, withdrawn) {
@@ -121,13 +121,13 @@ export async function run(opts: Options) {
     model: { usage: "/model [<provider>/<model> [level]]", about: "pick the model and its thinking level",
       run: async (a, io) => { await pickModel(a[0], a[1], io); await reload(); } },
     help: { usage: "/help", about: "list these commands", run: () => out.write(help(commands)) },
-    exit: { usage: "/exit", about: "leave ch (or Ctrl-D)", run: () => exit(0) },
+    exit: { usage: "/exit", about: "leave morphe (or Ctrl-D)", run: () => exit(0) },
   };
 
   let text = opts.message;
   for (;;) {
     if (!text) {
-      const queued = input.pending(); // typed while ch was busy
+      const queued = input.pending(); // typed while morphe was busy
       if (!queued) { out.write("\n"); rl.prompt(); }
       const got = await input.next();
       if (got === null) break;
@@ -162,7 +162,7 @@ export async function run(opts: Options) {
   exit(0);
 }
 
-// A command typed at ch's prompt: /login, /model...
+// A command typed at morphe's prompt: /login, /model...
 type Command = { usage: string; about: string; run(args: string[], io: Prompt): unknown };
 
 const help = (commands: Record<string, Command>) =>
@@ -183,7 +183,7 @@ const unusable = (name: string, e: Error): Connector => ({
   call: async () => { throw new Error(`${name} can't be used: ${e.message} (/model picks another, /login logs in)`); },
 });
 
-// Lines typed while ch is busy wait for their turn, and lines that arrive together (a paste) make one message.
+// Lines typed while morphe is busy wait for their turn, and lines that arrive together (a paste) make one message.
 export function inputQueue(rl: EventEmitter, quietMs = 50) {
   const lines: string[] = [];
   let closed = false, wake = () => {};

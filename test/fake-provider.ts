@@ -1,4 +1,4 @@
-// A scripted model. The end-to-end tests install it as your own provider (~/.ch/providers/fake.ts), which also
+// A scripted model. The end-to-end tests install it as your own provider (~/.morphe/providers/fake.ts), which also
 // tests that mechanism. The model id is the script:
 //   fake/echo            replies with what the user said last
 //   fake/tools           replies with the names of the tools it was given
@@ -13,7 +13,7 @@ export default function fake(model: string): Connector {
     async call({ system, messages, tools, onText }) {
       const last = messages.at(-1)!.content;
       const result = last.find((p) => p.type === "tool_result");
-      const said = last.flatMap((p) => (p.type === "text" && !p.text.startsWith("[ch] ") ? [p.text] : [])).join("\n");
+      const said = last.flatMap((p) => (p.type === "text" && !p.text.startsWith("[morphe] ") ? [p.text] : [])).join("\n");
       const content: Part[] = model.startsWith("bash:") && !result
         ? [{ type: "tool_call", id: `call${messages.length}`, name: "bash", input: { command: model.slice(5) } }]
         : [{ type: "text", text: model === "tools" ? tools.map((t) => t.name).join(",") : model === "prompt" ? system

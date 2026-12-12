@@ -1,4 +1,4 @@
-// DeepSeek, through its OpenAI-compatible API. Credentials: DEEPSEEK_API_KEY, else the key `ch login` saved.
+// DeepSeek, through its OpenAI-compatible API. Credentials: DEEPSEEK_API_KEY, else the key `morphe login` saved.
 import { PROVIDERS, stored } from "../auth.ts";
 import openai from "./openai.ts";
 

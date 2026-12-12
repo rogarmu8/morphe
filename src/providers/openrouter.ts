@@ -1,5 +1,5 @@
-// OpenRouter, through its OpenAI-compatible API. Credentials: OPENROUTER_API_KEY, else the key `ch login` saved.
-// Windows differ by model: set CH_WINDOW for yours.
+// OpenRouter, through its OpenAI-compatible API. Credentials: OPENROUTER_API_KEY, else the key `morphe login` saved.
+// Windows differ by model: set MORPHE_WINDOW for yours.
 import { PROVIDERS, stored } from "../auth.ts";
 import openai from "./openai.ts";
 

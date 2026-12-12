@@ -1,6 +1,6 @@
 // Connector for the OpenAI Chat Completions API, which most providers and local servers also speak (OpenRouter,
-// Ollama, llama.cpp, vLLM, DeepSeek, Groq...). Point it elsewhere with CH_BASE_URL.
-// Credentials: CH_API_KEY; for OpenAI itself also OPENAI_API_KEY, else the OpenAI key `ch login` saved.
+// Ollama, llama.cpp, vLLM, DeepSeek, Groq...). Point it elsewhere with MORPHE_BASE_URL.
+// Credentials: MORPHE_API_KEY; for OpenAI itself also OPENAI_API_KEY, else the OpenAI key `morphe login` saved.
 // providers/deepseek.ts and openrouter.ts use it with their own address, key and window.
 import OpenAI from "openai";
 import { stored } from "../auth.ts";
@@ -12,17 +12,17 @@ const STOP: Record<string, Reply["stop"]> = { tool_calls: "tool_use", length: "m
 export type Options = { provider?: string; baseURL?: string; apiKey?: string; window?: number };
 
 export default function openai(model: string, o: Options = {}): Connector {
-  const baseURL = o.baseURL ?? process.env.CH_BASE_URL;
+  const baseURL = o.baseURL ?? process.env.MORPHE_BASE_URL;
   const client = new OpenAI({
     baseURL,
-    // OpenAI's own keys go only to OpenAI: another server gets CH_API_KEY (or its preset's key).
-    apiKey: o.apiKey ?? process.env.CH_API_KEY ?? (baseURL ? undefined : process.env.OPENAI_API_KEY ?? stored("openai")) ?? "none",
+    // OpenAI's own keys go only to OpenAI: another server gets MORPHE_API_KEY (or its preset's key).
+    apiKey: o.apiKey ?? process.env.MORPHE_API_KEY ?? (baseURL ? undefined : process.env.OPENAI_API_KEY ?? stored("openai")) ?? "none",
     maxRetries: 5,
   });
 
   return {
     name: `${o.provider ?? "openai"}/${model}`,
-    window: o.window ?? 128_000, // the API doesn't say; set CH_WINDOW for a model with another window
+    window: o.window ?? 128_000, // the API doesn't say; set MORPHE_WINDOW for a model with another window
     async call({ system, messages, tools, signal, onText, onThinking }) {
       const params: any = {
         model,
@@ -91,7 +91,7 @@ function slot(tc: any, calls: { id: string }[]) {
   return same >= 0 ? same : tc.id || !calls.length ? calls.length : calls.length - 1;
 }
 
-// One ch message can become several Chat Completions messages: tool results are separate "tool" messages and
+// One morphe message can become several Chat Completions messages: tool results are separate "tool" messages and
 // must come right after the assistant message that called them. Reasoning goes back only to the model that wrote it.
 function toOpenAI(m: Message, model: string): any[] {
   if (m.role === "assistant") {

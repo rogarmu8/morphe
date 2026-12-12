@@ -22,7 +22,7 @@ const OVERFLOW = new RegExp([
   "max(imum)? (prompt|allowed input) length", "exceeds max length", "range of input length", "reduce the length",
   "token count.*exceeds", "exceeds the limit of \\d", "^413\\b",
 ].join("|"), "i");
-const INTERRUPTED: Outcome = { text: "[ch] interrupted", status: "interrupted" };
+const INTERRUPTED: Outcome = { text: "[morphe] interrupted", status: "interrupted" };
 
 // One turn: the user's input goes in, and the model works until it replies without calling a tool.
 export async function ask(agent: Agent, input: string, signal: AbortSignal): Promise<Outcome> {
@@ -56,13 +56,13 @@ export async function ask(agent: Agent, input: string, signal: AbortSignal): Pro
     // A refused reply is left out of the context (the record keeps it): sent again, it would only be refused again.
     if (reply.stop === "refusal") {
       ctx.skip(reply, "refusal");
-      return finish(ctx, ui, { text: "[ch] the model declined this request", status: "refused" });
+      return finish(ctx, ui, { text: "[morphe] the model declined this request", status: "refused" });
     }
     // So is an empty one, and the model is asked again (twice at most) rather than leaving the user with nothing.
     if (!calls.length && reply.stop !== "max_tokens" && !text.trim()) {
       ctx.skip(reply, "empty");
       if (++empty > 2) return finish(ctx, ui, { text: "", status: "done" });
-      ctx.note("[ch] your reply was empty: answer the user, or call a tool");
+      ctx.note("[morphe] your reply was empty: answer the user, or call a tool");
       continue;
     }
     ctx.assistant(reply);
@@ -72,13 +72,13 @@ export async function ask(agent: Agent, input: string, signal: AbortSignal): Pro
     const results: Part[] = [];
     for (const [i, call] of calls.entries()) {
       ui.toolStart(call.name, call.input);
-      const output = cut ? "[ch] your reply was cut off at the output token limit, so this didn't run"
-        : signal.aborted ? "[ch] interrupted by the user, so this didn't run"
+      const output = cut ? "[morphe] your reply was cut off at the output token limit, so this didn't run"
+        : signal.aborted ? "[morphe] interrupted by the user, so this didn't run"
         : await run(call, path.join(ctx.session.out, `${ctx.meta.turn}-${i}.txt`), ctx.meta.cwd, signal);
       ui.toolEnd(output);
       results.push({ type: "tool_result", id: call.id, output });
     }
-    if (cut && !calls.length) results.push({ type: "text", text: "[ch] your reply was cut off at the output token limit" });
+    if (cut && !calls.length) results.push({ type: "text", text: "[morphe] your reply was cut off at the output token limit" });
     ctx.adoptEdits();
     ctx.user(results);
     if (signal.aborted) return INTERRUPTED;
@@ -93,17 +93,17 @@ function finish(ctx: Context, ui: UI, outcome: Outcome): Outcome {
 
 // Runs one tool call. A tool that fails doesn't end the turn: the model gets the error as the result.
 async function run(call: Extract<Part, { type: "tool_call" }>, outFile: string, cwd: string, signal: AbortSignal) {
-  if (!Object.hasOwn(tools, call.name)) return `[ch] there is no tool named ${call.name}`;
+  if (!Object.hasOwn(tools, call.name)) return `[morphe] there is no tool named ${call.name}`;
   try { return hideSecrets(await tools[call.name].run(call.input, { cwd, outFile, signal })); }
-  catch (e: any) { return hideSecrets(`[ch] ${call.name} failed: ${e?.message ?? e}`); }
+  catch (e: any) { return hideSecrets(`[morphe] ${call.name} failed: ${e?.message ?? e}`); }
 }
 
-// ch's own keys and tokens are cut out of every tool's output, wherever they turn up (a test that prints its
-// environment, `ps eww`, `cat ~/.ch/auth.json`), before it reaches the transcript, the record and the provider. That
+// morphe's own keys and tokens are cut out of every tool's output, wherever they turn up (a test that prints its
+// environment, `ps eww`, `cat ~/.morphe/auth.json`), before it reaches the transcript, the record and the provider. That
 // catches accidents, not a command set on getting them (one that encodes them first, say): see the README.
 function hideSecrets(output: string) {
   const secrets = [...HIDDEN_ENV.map((name) => process.env[name] ?? ""), ...savedSecrets()].filter((s) => s.length >= 8);
-  return secrets.reduce((text, secret) => text.replaceAll(secret, "[ch: secret hidden]"), output);
+  return secrets.reduce((text, secret) => text.replaceAll(secret, "[morphe: secret hidden]"), output);
 }
 
 // The APIs want user and assistant messages to alternate, but a turn that ended early (an error, Ctrl-C, a refusal)
@@ -118,7 +118,7 @@ function alternating(messages: Message[]): Message[] {
   return out;
 }
 
-// A lost connection, a timeout, an overloaded or failing server: the SDKs retry those a few times, and past that ch
+// A lost connection, a timeout, an overloaded or failing server: the SDKs retry those a few times, and past that morphe
 // waits and tries again, five more times over about a minute, before the turn ends with the error.
 async function patiently<T>(ui: UI, signal: AbortSignal, call: () => Promise<T>): Promise<T> {
   for (let tries = 1; ; tries++) {
@@ -139,7 +139,7 @@ const transient = (e: any) => !(e instanceof Rejected) && (typeof e?.status === 
   : /connection|timed? ?out|terminated|socket|network|overloaded|ECONN|EAI_AGAIN|fetch failed/i
     .test(`${e?.name} ${e?.message} ${e?.cause?.code ?? ""}`));
 
-const SUMMARY_REQUEST = `[ch] The conversation above no longer fits the model's window, so ch will replace all of it \
+const SUMMARY_REQUEST = `[morphe] The conversation above no longer fits the model's window, so morphe will replace all of it \
 with your reply to this message. Write the summary you need to carry on without it: the user's requests, what is \
 done, decisions and why, the files involved, the current state (including recent tool results that matter) and the \
 next steps. Reply with the summary only.`;

@@ -1,6 +1,6 @@
-// The model abstraction. ch speaks one message format; a connector translates it to and from one provider's API.
-// A provider is a file providers/<name>.ts (ch's own, or yours in ~/.ch/ or a project's .ch/: see overrides.ts)
-// whose default export turns a model id into a Connector. CH_MODEL=<name>/<model id> picks it.
+// The model abstraction. morphe speaks one message format; a connector translates it to and from one provider's API.
+// A provider is a file providers/<name>.ts (morphe's own, or yours in ~/.morphe/ or a project's .morphe/: see overrides.ts)
+// whose default export turns a model id into a Connector. MORPHE_MODEL=<name>/<model id> picks it.
 
 // ---- the message format (also what the model sees and edits in transcript.json) -----------------------------
 export type Part =
@@ -17,7 +17,7 @@ const FIELDS = new Map(Object.entries({
   text: ["text"], image: ["mime", "data"], thinking: ["text"], tool_call: ["id", "name"], tool_result: ["id", "output"],
 }));
 
-// Why `x` isn't a transcript, or "" if it is one. ch checks every edit of the transcript with it before adopting it.
+// Why `x` isn't a transcript, or "" if it is one. morphe checks every edit of the transcript with it before adopting it.
 export function invalid(x: unknown): string {
   if (!Array.isArray(x)) return "it isn't a JSON array of messages";
   for (const [i, m] of x.entries()) {
@@ -58,9 +58,9 @@ export interface Connector {
   call(req: Request): Promise<Reply>;
 }
 
-// Thrown by a connector when the API rejects the request itself (HTTP 400 or 413), so ch can undo a transcript edit
+// Thrown by a connector when the API rejects the request itself (HTTP 400 or 413), so morphe can undo a transcript edit
 // or, if the context no longer fits, summarize it. Other errors are thrown as they are, with the HTTP status in
-// `status` (as the SDKs do): ch retries those that may pass (no status, 408, 429, 5xx) a few times.
+// `status` (as the SDKs do): morphe retries those that may pass (no status, 408, 429, 5xx) a few times.
 export class Rejected extends Error {}
 
 // ---- loading a provider -----------------------------------------------------------------------------------
@@ -69,14 +69,14 @@ export class Rejected extends Error {}
 export async function connect(spec: string): Promise<Connector> {
   const i = spec.indexOf("/");
   const [provider, model] = i < 0 ? [spec, ""] : [spec.slice(0, i), spec.slice(i + 1)];
-  if (!/^[\w-]+$/.test(provider) || !model) throw new Error("CH_MODEL must be <provider>/<model>, e.g. anthropic/claude-opus-5-5");
+  if (!/^[\w-]+$/.test(provider) || !model) throw new Error("MORPHE_MODEL must be <provider>/<model>, e.g. anthropic/claude-opus-5-5");
   let make: (model: string) => Connector | Promise<Connector>;
   try {
     make = (await import(`./providers/${provider}.ts`)).default;
   } catch (e: any) {
     const missing = String(e.message).replaceAll("\\", "/"); // Windows paths have backslashes
     if (e.code !== "ERR_MODULE_NOT_FOUND" || !missing.includes(`providers/${provider}.ts'`)) throw e;
-    throw new Error(`no provider "${provider}": add providers/${provider}.ts to ~/.ch/ (or to the project's .ch/)`);
+    throw new Error(`no provider "${provider}": add providers/${provider}.ts to ~/.morphe/ (or to the project's .morphe/)`);
   }
   return make(model);
 }

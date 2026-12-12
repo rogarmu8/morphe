@@ -1,6 +1,6 @@
-// The context layer. The conversation lives in one file, transcript.json, that the model can edit with bash. ch
+// The context layer. The conversation lives in one file, transcript.json, that the model can edit with bash. morphe
 // writes it after every change; before every model call it checks whether someone else changed it, and if so, that
-// version becomes the context. That one rule is all of ch's context management: the model decides the rest. (The
+// version becomes the context. That one rule is all of morphe's context management: the model decides the rest. (The
 // exception is the last resort in loop.ts: a context that no longer fits is replaced by a summary.)
 // Where the files live, the lock and the permanent record are in sessions.ts.
 import fs from "node:fs";
@@ -11,9 +11,9 @@ export class Context {
   readonly session: Session;
   messages: Message[] = [];
   meta: Meta;
-  private written = ""; // the transcript as ch last wrote or read it; anything else on disk is an edit
+  private written = ""; // the transcript as morphe last wrote or read it; anything else on disk is an edit
   private undo: { before: Message[]; at: number } | null = null; // to restore an edit the API rejects
-  private notes: string[] = []; // ch's notes to the model, waiting for the next user message
+  private notes: string[] = []; // morphe's notes to the model, waiting for the next user message
   private added = 0; // characters appended since the last model call, for estimate()
   private tick = Date.now();
 
@@ -39,15 +39,15 @@ export class Context {
     writeAtomic(this.session.meta, JSON.stringify(this.meta, null, 1));
   }
 
-  // If transcript.json changed on disk, the edit becomes the context (and ch remembers how to undo it). An edit that
-  // isn't a valid transcript is refused: the file goes back to ch's version, and the model is told why.
+  // If transcript.json changed on disk, the edit becomes the context (and morphe remembers how to undo it). An edit that
+  // isn't a valid transcript is refused: the file goes back to morphe's version, and the model is told why.
   adoptEdits() {
     let text;
     try { text = fs.readFileSync(this.session.transcript, "utf8"); } catch { return; } // not written yet, or deleted
     if (text === this.written) return;
     const edited = parse(text);
     if (typeof edited === "string") {
-      this.note(`[ch] your edit of ${this.session.transcript} was refused, so it's back to the previous version: ${edited}`);
+      this.note(`[morphe] your edit of ${this.session.transcript} was refused, so it's back to the previous version: ${edited}`);
       return this.save();
     }
     this.record({ type: "edit", ...splice(this.messages, edited) });
@@ -65,7 +65,7 @@ export class Context {
     this.record({ type: "restore", error });
     this.messages = this.undo.before.concat(this.messages.slice(this.undo.at));
     this.undo = null;
-    this.note(`[ch] the API rejected your edit of the transcript, so the previous version is back: ${error}`);
+    this.note(`[morphe] the API rejected your edit of the transcript, so the previous version is back: ${error}`);
     this.save();
     return true;
   }
@@ -73,21 +73,21 @@ export class Context {
   // The API accepted the context: the last edit is final.
   accepted() { this.undo = null; }
 
-  // The first thing the user says is the session's title (the banner and `ch -s` show it).
+  // The first thing the user says is the session's title (the banner and `morphe -s` show it).
   remember(input: string) {
     this.meta.title ||= input.replace(/\s+/g, " ").trim().slice(0, 200);
   }
 
-  // Results for the tool calls of a reply that never got them (ch was stopped while they ran). The next user
+  // Results for the tool calls of a reply that never got them (morphe was stopped while they ran). The next user
   // message has to start with them, or the API would reject the conversation.
   unanswered(): Part[] {
     const last = this.messages.at(-1);
     if (last?.role !== "assistant") return [];
     return last.content.flatMap((p): Part[] =>
-      p.type === "tool_call" ? [{ type: "tool_result", id: p.id, output: "[ch] no result: ch stopped before this finished" }] : []);
+      p.type === "tool_call" ? [{ type: "tool_result", id: p.id, output: "[morphe] no result: morphe stopped before this finished" }] : []);
   }
 
-  // Appends a user message: the parts, then any notes from ch, then the meter line.
+  // Appends a user message: the parts, then any notes from morphe, then the meter line.
   user(parts: Part[]) {
     const notes = this.notes.splice(0).map((text): Part => ({ type: "text", text }));
     const message: Message = { role: "user", content: [...parts, ...notes, { type: "text", text: this.meterLine() }] };
@@ -111,7 +111,7 @@ export class Context {
     this.record({ type: "skipped", why, message: { role: "assistant", content: reply.content }, model: reply.model, usage: reply.usage });
   }
 
-  // A note from ch to the model. It goes at the end of the last message if that one is the user's, so everything
+  // A note from morphe to the model. It goes at the end of the last message if that one is the user's, so everything
   // before it (and the prompt cache) stays the same; otherwise it waits for the next user message.
   note(text: string) {
     this.record({ type: "note", text });
@@ -129,7 +129,7 @@ export class Context {
     this.undo = null;
     this.meta.context = 0;
     this.added = 0;
-    this.user([{ type: "text", text: `[ch] Your context no longer fit, so ch replaced the conversation with the summary you \
+    this.user([{ type: "text", text: `[morphe] Your context no longer fit, so morphe replaced the conversation with the summary you \
 wrote of it:\n\n${summary}` }]);
   }
 
@@ -153,7 +153,7 @@ wrote of it:\n\n${summary}` }]);
     const m = this.meta, n = (x: number) => x.toLocaleString("en-US");
     m.secs += (Date.now() - this.tick) / 1000;
     this.tick = Date.now();
-    return `[ch] turn ${m.turn} | context ${n(m.context)} / ${n(this.window)} tokens | in ${n(m.input)} (cached ${n(m.cached)}) ` +
+    return `[morphe] turn ${m.turn} | context ${n(m.context)} / ${n(this.window)} tokens | in ${n(m.input)} (cached ${n(m.cached)}) ` +
       `out ${n(m.output)} | ${(m.secs / 60).toFixed(1)} min`;
   }
 
