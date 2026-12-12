@@ -10,9 +10,11 @@ can extend or replace, for this project only. Morphing means studying the projec
 needs, so that you (and every later session here) can do a developer's whole job in this project: code, test, verify,
 validate, deploy, debug, as quickly and reliably as possible.
 
-The goal is the **best harness for this project, and the smallest one that does it.** Everything you add costs
-something: a line in the system prompt or a tool spec is sent on every model call of every session, and every file is
-something to keep working. Add a thing only when it saves more than it costs. Remove what no longer pays.
+The goal is the **best harness for this project, and the smallest one that does it.** It's measured per task:
+done right, in as few model calls and as few tokens as possible. Every model call sends the whole context again, so
+each round trip saved is worth far more than a few tokens saved. Everything you add costs something too: a line in the
+system prompt or a tool spec is sent on every call of every session, and every file is something to keep working. Add
+a thing only when it saves more than it costs. Remove what no longer pays.
 
 This skill is the only place the knowledge of morphing lives. ch's prompt only lists it, so it costs nothing until it's
 needed.
@@ -66,6 +68,47 @@ For each need, pick the cheapest mechanism that fully covers it:
 Prefer facts that are checked (a loop that runs the tests) over instructions that are hoped for (a line saying "run
 the tests"). Don't write down what the model would find out in one command anyway.
 
+### Make every task cheap
+
+Most of a task's calls go to finding things and to checking, so that's where the harness saves the most:
+
+- **A map, so finding code takes one call.** In `AGENTS.md`: which file or folder owns each concept, and the names of
+  the key functions to grep for (not line numbers: they go stale). For each kind of change the project often gets
+  (a new option, endpoint, command, migration), list every place it has to touch: code, tests, types, docs, examples,
+  translations. That list is what turns twenty reads into one, and what keeps a change from missing a place.
+- **How to work in few calls**, as a short numbered workflow at the top of `AGENTS.md`, with the project's real file
+  names and commands in it, so it can be followed without thinking. This one took a feature from about 55 calls to
+  about 25:
+
+  ```markdown
+  ## How to work here: few calls
+
+  Every tool call sends the whole conversation again, so the number of calls is the cost. A change here takes about
+  eight:
+
+  1. **Read, in one or two calls.** Use the map below to decide every file the change needs, then read them all at
+     once and whole (`cat <the files>`; for a file too big to read whole, `grep -n` the functions with `-A40`).
+     Several reads can also go as parallel tool calls in one reply. Don't explore further: the map and the checklist
+     are complete. Everything you need is in these files: no network, no git history, nothing outside this repository.
+  2. **Edit, in one call.** One script that makes every edit in every file: code, types, tests, docs, examples.
+  3. **Test, in one call.** `<the targeted test command>`. Fix and repeat only if it fails.
+  4. **Stop.** When you reply, the harness runs `<the checks>` itself and sends back any failure. Don't run them
+     yourself: they would run twice.
+  ```
+
+  Without the "no network, no git history" line, models go looking upstream for the answer (fetching the project's
+  source from GitHub, searching its issues), which costs calls and finds nothing the repository doesn't have.
+- **Say it, don't block it, when the point is fewer calls.** A `tools.ts` guard that refuses commands (reaching outside
+  the repository, say) made tasks cost more, not less: every refusal is a call, a model set on looking will try
+  another way, and a pattern that recognizes paths also catches innocent commands. Block for safety; for efficiency,
+  write the workflow.
+- **The checks done for the model.** A `loop.ts` gate that runs the project's checks when the model finishes, and
+  sends back only the failures, means the model needn't spend calls on them: say so in `AGENTS.md` ("the harness runs
+  `<checks>` when you finish; run only the targeted test while working"), or it will run them itself and they'll run
+  twice. Run the formatter's fix before the check, so formatting never costs a call.
+- **Short outputs.** A check that prints thousands of lines of passing tests fills the context: run it quietly and keep
+  only the failures, or its tail.
+
 ## 3. How ch works
 
 ch's own files are in `../../src` from this skill's folder. **Read the file you're about to override before you write
@@ -91,19 +134,27 @@ all.
   ```
 
   ```ts
-  // .ch/loop.ts: the tests must pass before a turn ends
+  // .ch/loop.ts: the checks must pass before a turn ends (only when the turn changed files)
   import { execSync } from "node:child_process";
   import { ask as base } from "ch/loop.ts";
   export * from "ch/loop.ts";
+  const sh = (cmd: string, cwd: string) => execSync(cmd, { cwd, encoding: "utf8", stdio: "pipe" });
   export const ask: typeof base = async (agent, input, signal) => {
+    const cwd = agent.ctx.meta.cwd;
     let outcome = await base(agent, input, signal);
-    for (let i = 0; i < 3 && outcome.status === "done"; i++) {
-      try { execSync("npm test --silent", { cwd: agent.ctx.meta.cwd, stdio: "pipe" }); break; }
-      catch (e: any) { outcome = await base(agent, `[ch] the tests fail:\n${String(e.stdout).slice(-4000)}`, signal); }
+    for (let i = 0; i < 3 && outcome.status === "done" && sh("git status --porcelain", cwd).trim(); i++) {
+      agent.ui.notice("running the checks");
+      try { sh("npm run fix --silent; npm test --silent", cwd); agent.ui.notice("the checks pass"); break; }
+      catch (e: any) {
+        agent.ui.notice("the checks fail: sending the failures back");
+        outcome = await base(agent, `[ch] the checks fail:\n${String(e.stdout).slice(-4000)}`, signal);
+      }
     }
     return outcome;
   };
   ```
+
+  Always tell the user what the harness does on its own: a gate that runs silently looks like nothing happened.
 
   ```ts
   // .ch/prompt.ts: the prompt, plus what this project needs on every call
@@ -129,17 +180,25 @@ all.
 - **Portable.** The project's `.ch/` is shared with everyone who works on it: no paths from your machine, nothing that
   works on only one OS unless the project itself does.
 - **Small.** Prefer one good skill over five thin ones, and deleting a stale line over adding a new one.
+- **Keep the harness out of the project's own tooling.** If the project's linter, formatter or type check picks up
+  `.ch/` (`eslint .`, `prettier --check .`, a `**/*.ts` glob), add `.ch/` to that tool's ignore list (one plain line)
+  rather than wiring the overrides into the project's config. Never write type declarations for ch's modules: they go
+  stale when ch changes. Files the project's tools do check (`AGENTS.md`, `.agents/`) must pass them, e.g. its
+  formatter.
 
 ## 5. Verify the new harness
 
 A broken override breaks ch for everyone in the project, so check before you finish:
 
-1. Types: `npx tsc --noEmit` won't resolve `ch/...` imports by itself. Write a `tsconfig.json` in `.ch/` as the README
-   ("Packages and types") shows, pointing at `../../` from this skill's folder, or skip to step 2.
-2. Run the new harness headless, from the project's root, with ch's own entry point:
+1. Run the new harness headless, from the project's root, with ch's own entry point:
    `CH_TRUST=1 node <this skill's folder>/../../bin/ch.js -p "<a small task that uses what you built>"`.
    It loads every override, so an import or type error shows up here. It's a real session: keep the task small.
-3. Skills: check each `SKILL.md` starts with frontmatter that has a `description`, and that the paths in it exist.
+2. Check that it pays. The last line on stderr is the meter: model calls (`turn`) and tokens (`in`). Ask a question
+   that needs the map (how is X implemented, and which files would adding Y touch?) twice: once in a fresh
+   `git worktree add <dir> HEAD` (it has none of your new files, so it's ch as it was), and once in the project with
+   them. Compare the two meters, then remove the worktree. If what you built doesn't cut the calls, change it.
+3. Run the project's own checks (lint, format, types, tests): the files you added must not break them.
+4. Skills: check each `SKILL.md` starts with frontmatter that has a `description`, and that the paths in it exist.
 
 ## 6. Record the morph
 
