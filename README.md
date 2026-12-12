@@ -2,8 +2,9 @@
 
 # morphe
 
-**A morphic coding harness.** morphe ships with only a heart: one loop, one shell, a short prompt. In each project,
-the model grows the rest — the skills, tools, checks and prompt that project needs, and nothing it doesn't.
+**A morphic coding harness.** morphe starts with a simple loop, one tool (`bash`) and a 300-word system prompt, and
+every piece can be overridden at runtime. In each project, the model can rewrite its own harness
+(the loop, the tools, the prompt) to fit what that project needs.
 
 ```bash
 npm install -g github:rogarmu8/morphe
@@ -14,49 +15,40 @@ mo                      # mo is morphe, shorter
 
 ## Why morphic
 
-Most coding harnesses come finished: the same tools, prompt and workflow in every repository, tuned for none of
-them. morphe starts small and becomes the harness each project needs.
+The bitter lesson keeps repeating: general methods that lean on the model beat hand-built cleverness. Coding harnesses
+went the other way. They try to be good at every task in every repository, so they ship many tools, long prompts and
+fixed workflows, and most of that is complexity a given project never needs: tokens spent, behaviour to work around.
 
-- **A heart, not a body.** The core is one loop, one `bash` tool, a prompt that only describes the runtime, and a
-  transcript the model can edit to manage its own context. About 1,550 lines of TypeScript, no build step.
-- **The model shapes it.** `/skill:morph` has the model study the project (how it builds, tests, verifies and
-  deploys) and grow the cheapest harness that covers it: a map in `AGENTS.md`, a skill, a check gate in the loop, a
-  tool. It reads morphe's own source to do it.
-- **Every file is an extension point.** A file in the project's `.morphe/` named like one of morphe's replaces it,
-  or extends it: `import { ask } from "morphe/loop.ts"`. No plugin API to learn.
-- **Measured, then reshaped.** A morph aims at fewer model calls and tokens per task, tests the new harness with a
-  headless run, and records what it built and why in `.morphe/morph.md`. When the project grows, morph again.
+morphe cuts all of it. It starts with a simple loop, one `bash` tool and a 300-word system prompt that only describes
+the runtime, and lets the model decide what else this project needs. `/skill:morph` has it study how the project builds, tests and deploys,
+then grow the cheapest harness that covers it: a map in `AGENTS.md`, a skill, a check in the loop, a tool. Nothing
+more. When the project changes, morph again.
+
+- **Small.** About 1,550 lines of TypeScript, no build step. The model reads morphe's own source to reshape it.
 - **Shared like code.** Commit `AGENTS.md`, `.agents/` and `.morphe/`, and the whole team gets the same harness,
   reviewed like any other change.
 - **Any model.** Anthropic, OpenAI or your ChatGPT plan, DeepSeek, OpenRouter, or anything that speaks Chat
   Completions, such as Ollama or vLLM.
 
-## What a morph buys
+## Every file is an extension point
 
-Five different tasks on [commander.js](https://github.com/tj/commander.js), one morph before all of them, the same
-model for every harness (deepseek-flash), each run in its own sandbox. Every change passed the project's CI.
+A file in `.morphe/` named like one of morphe's **overrides** it: copy it and change anything. Or **extend** it: import
+the version beneath and change one piece (`import { tools } from "morphe/tools.ts"`). No plugin API to learn. Put it in
+a project's `.morphe/` for that project, or in `~/.morphe/` for all of them.
 
-| | Model calls | Input tokens | Cost | Time |
-|---|---|---|---|---|
-| [pi](https://github.com/earendil-works/pi) | 170 | 7.4M | $0.26 | 16 min |
-| morphe, as it ships | 239 | 10.6M | $0.30 | 23 min |
-| **morphe, morphed** | **128** | **5.1M** | **$0.22** | **12 min** |
+| File | What it is |
+|---|---|
+| `tools.ts` | the tools the model can call; just `bash` to start |
+| `prompt.ts` | the system prompt, with the skills and `AGENTS.md` files |
+| `loop.ts` | the agent loop: call the model, run its tools, repeat |
+| `context.ts` | the transcript, which the model can edit to manage its own context |
+| `skills.ts` | how skills are found and loaded |
+| `config.ts` | the settings and their defaults |
+| `cli.ts` | the interface: the REPL and headless runs |
+| `providers/*.ts` | model providers; a new file adds one |
 
-The morph itself took 22 calls and $0.04, once. What it built, and the caveats: [docs/benchmarks.md](docs/benchmarks.md).
-
-## What a morph builds
-
-The model picks the cheapest thing that covers each need. On commander.js:
-
-```
-AGENTS.md                          a map: which file owns each concept, the hard rules
-.agents/skills/commander-api/      where each kind of public change goes, read only for feature work
-.morphe/loop.ts                    a gate: when a turn changed files, run the checks and send back only the failures
-.morphe/morph.md                   what was built, why, at which commit, and what was left out
-```
-
-Since `.morphe/` is code that runs as you, morphe asks you to trust the project's files again after every change
-there: that's your review of what the model built.
+Since `.morphe/` is code that runs as you, morphe asks you to trust a project's files again after every change there.
+More in [docs/overrides.md](docs/overrides.md).
 
 ## Get started
 

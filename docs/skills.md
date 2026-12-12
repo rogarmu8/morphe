@@ -35,7 +35,7 @@ down to the folder morphe runs in.
 
 ## Morph
 
-morphe starts as a heart: one loop, one bash tool, a short prompt. `morph` ([skills/morph/SKILL.md](../skills/morph/SKILL.md))
+morphe starts with a simple loop, one bash tool and a 300-word system prompt. `morph` ([skills/morph/SKILL.md](../skills/morph/SKILL.md))
 grows the rest for one project. The model studies how work gets done there (the build, the tests, the checks, how it
 deploys, what agents already struggled with in past sessions), then picks the cheapest thing that covers each need: a
 line in `AGENTS.md`, a skill in `.agents/skills/`, a tool or a loop change in `.morphe/`. It checks the new harness with a

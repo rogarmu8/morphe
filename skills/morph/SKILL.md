@@ -5,7 +5,7 @@ description: Reshape morphe itself into the best harness for this project (skill
 
 # Morph
 
-morphe starts as a heart and nothing else: one loop, one bash tool, a short prompt. Every other part of it is a file you
+morphe starts with nothing but a simple loop, one bash tool and a 300-word system prompt. Every other part of it is a file you
 can extend or replace, for this project only. Morphing means studying the project and growing exactly the harness it
 needs, so that you (and every later session here) can do a developer's whole job in this project: code, test, verify,
 validate, deploy, debug, as quickly and reliably as possible.
