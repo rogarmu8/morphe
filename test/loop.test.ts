@@ -239,6 +239,17 @@ test("/skill:<name> loads the skill, even one only you can load; the title is wh
   assert.equal(s.agent.ctx.meta.title, "/skill:x do it");
 });
 
+test("/morph is short for /skill:morph", async () => {
+  const s = scripted(), file = path.join(tmp("skill"), "SKILL.md");
+  fs.writeFileSync(file, "---\nname: morph\ndescription: d\n---\nMORPH BODY\n");
+  s.agent.skills = [{ name: "morph", description: "d", path: file }];
+  s.steps.push(say("ok"), say("ok"));
+  await go(s.agent, "/morph only the tests");
+  assert.match(texts(s.sent[0][0]), /^<skill name="morph"[\s\S]*MORPH BODY\n<\/skill>\n\nonly the tests\n\[morphe\] turn/);
+  await go(s.agent, "/morphology");
+  assert.ok(texts(s.sent[1].at(-1)!).startsWith("/morphology\n[morphe] turn"), "only the word morph");
+});
+
 test("a tool that fails, or doesn't exist, gives the model an error rather than ending the turn", async () => {
   const s = scripted();
   tools.boom = { spec: { name: "boom", description: "", parameters: {} }, run: async () => { throw new Error("kaput"); } };

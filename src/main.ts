@@ -23,7 +23,7 @@ mo is the same command, shorter.
   morphe model <provider>/<model> [low|medium|high|xhigh|max|default]
                             set them directly
 
-In a session, type / for commands: /login, /logout, /model, /help, /exit. Type /skill:morph to shape morphe to the project.
+In a session, type / for commands: /login, /logout, /model, /help, /exit. Type /morph to shape morphe to the project.
 
 Settings are environment variables: MORPHE_MODEL, MORPHE_EFFORT, MORPHE_WINDOW, MORPHE_COMPACT_AT, MORPHE_BASE_URL,
 MORPHE_API_KEY, MORPHE_TRUST, MORPHE_BASH.`;

@@ -35,15 +35,16 @@ export function findSkills(dirs: string[]): Skill[] {
 }
 
 // "/skill:pdf-tools extract report.pdf" → the skill's instructions (without the frontmatter), then the request, as pi
-// sends them. Other text is unchanged.
+// sends them. "/morph" is short for "/skill:morph". Other text is unchanged.
 export function expandSkillCommand(text: string, skills: Skill[]): string {
-  const m = text.match(/^\/skill:(\S+)\s*([\s\S]*)$/);
+  const m = text.match(/^\/(?:skill:(\S+)|(morph)(?=\s|$))\s*([\s\S]*)$/);
   if (!m) return text;
-  const skill = skills.find((s) => s.name === m[1]);
-  if (!skill) return `${text}\n\n[morphe] there is no skill named ${m[1]}`;
+  const name = m[1] ?? m[2], request = m[3];
+  const skill = skills.find((s) => s.name === name);
+  if (!skill) return `${text}\n\n[morphe] there is no skill named ${name}`;
   const body = fs.readFileSync(skill.path, "utf8").replace(FRONTMATTER, "").trim();
   return `<skill name="${skill.name}" location="${skill.path}">\nReferences are relative to ${path.dirname(skill.path)}.` +
-    `\n\n${body}\n</skill>${m[2] ? `\n\n${m[2]}` : ""}`;
+    `\n\n${body}\n</skill>${request ? `\n\n${request}` : ""}`;
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---/;

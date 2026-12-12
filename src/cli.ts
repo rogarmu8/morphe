@@ -135,7 +135,7 @@ export async function run(opts: Options) {
       if (!text) continue;
       if (queued) out.write(`\n> ${text}\n`);
     }
-    const command = text.match(/^\/(?!skill:)(\S*)[ \t]*(.*)$/); // one line: a paste that starts with / is a message
+    const command = text.match(/^\/(?!skill:|morph(?:\s|$))(\S*)[ \t]*(.*)$/); // one line: a paste that starts with / is a message
     if (command) {
       const [, name, rest] = command, c = commands[name === "quit" ? "exit" : name || "help"];
       running = new AbortController();
@@ -167,12 +167,13 @@ type Command = { usage: string; about: string; run(args: string[], io: Prompt): 
 
 const help = (commands: Record<string, Command>) =>
   Object.values(commands).map((c) => `  ${c.usage.padEnd(36)} ${c.about}\n`).join("") +
+  `  ${"/morph [request]".padEnd(36)} shape morphe to this project (the morph skill)\n` +
   `  ${"/skill:<name> [request]".padEnd(36)} load a skill, then send the request\n`;
 
 // Tab completion of the commands and skills.
 export function complete(line: string, skills: string[]): [string[], string] {
   if (!line.startsWith("/") || /\s/.test(line)) return [[], line];
-  const all = [...["login", "logout", "model", "help", "exit"].map((c) => `/${c}`), ...skills.map((s) => `/skill:${s}`)];
+  const all = [...["morph", "login", "logout", "model", "help", "exit"].map((c) => `/${c}`), ...skills.map((s) => `/skill:${s}`)];
   const hits = all.filter((c) => c.startsWith(line));
   return [hits.length ? hits : all, line];
 }
