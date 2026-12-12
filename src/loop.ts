@@ -100,7 +100,7 @@ async function run(call: Extract<Part, { type: "tool_call" }>, outFile: string, 
 
 // morphe's own keys and tokens are cut out of every tool's output, wherever they turn up (a test that prints its
 // environment, `ps eww`, `cat ~/.morphe/auth.json`), before it reaches the transcript, the record and the provider. That
-// catches accidents, not a command set on getting them (one that encodes them first, say): see docs/usage.md.
+// catches accidents, not a command set on getting them (one that encodes them first, say).
 function hideSecrets(output: string) {
   const secrets = [...HIDDEN_ENV.map((name) => process.env[name] ?? ""), ...savedSecrets()].filter((s) => s.length >= 8);
   return secrets.reduce((text, secret) => text.replaceAll(secret, "[morphe: secret hidden]"), output);

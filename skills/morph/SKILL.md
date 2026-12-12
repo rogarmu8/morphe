@@ -113,8 +113,7 @@ Most of a task's calls go to finding things and to checking, so that's where the
 
 morphe's own files are in `../../src` from this skill's folder. **Read the file you're about to override before you write
 the override**: its comments describe its contract. If the user has their own version in `~/.morphe/` (or the project
-already has one in `.morphe/`), read that too: it's what your override builds on. The docs (`../../docs/`, overrides.md above all) cover it
-all.
+already has one in `.morphe/`), read that too: it's what your override builds on. `overrides.ts` explains how the layers resolve.
 
 - **Layers.** A file in the project's `.morphe/` with the same name as one of morphe's replaces it; the user's `~/.morphe/` sits
   between the two. Replaceable: `tools.ts`, `prompt.ts`, `loop.ts`, `context.ts`, `skills.ts`, `config.ts`, `cli.ts`,
