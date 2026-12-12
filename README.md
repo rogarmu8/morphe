@@ -10,6 +10,10 @@ name as one of ch's files (`tools.ts`, `prompt.ts`, `loop.ts`, `context.ts`...) 
 version or rewrite it. There's no plugin API to learn: the extension points are the files themselves. See
 [Overrides](#overrides).
 
+**Or let the model make it the project's:** `morph`, the one skill ch comes with, has the model study the project and
+grow the harness it needs there (skills, tools, the prompt, the loop), as small as it can be, so it can code, test,
+verify and deploy in that project. Morph again when the project has changed. See [Morph](#morph).
+
 | Decision | Typical harness | ch |
 |---|---|---|
 | How to approach the task | rules and workflows in a long system prompt | a short prompt that only describes the runtime |
@@ -386,8 +390,8 @@ description: Extract text and tables from PDFs. Use when reading or converting P
 Run scripts/extract.sh <file>. Read references/formats.md before converting.
 ```
 
-Put skills in `~/.agents/skills/` (yours) or the project's `.agents/skills/` (in its root, or in any folder from there
-down to where ch runs). On a name clash, the project's wins over yours, and a deeper folder's over the root's.
+ch comes with one skill, [morph](#morph), in its `skills/` folder. Put your own in `~/.agents/skills/` (yours) or the project's `.agents/skills/` (in its root, or in any folder from there
+down to where ch runs). On a name clash, the project's wins over yours, yours over ch's, and a deeper folder's over the root's.
 Folders can group them (`skills/team/review/SKILL.md`); a skill's own folders aren't searched for more. The system
 prompt lists each skill's name, description and path and nothing more. When a task matches a description, the model
 reads that `SKILL.md` with bash, which keeps the instructions out of context until they're needed.
@@ -405,6 +409,26 @@ workflows that should run only when you ask, like a release or a deploy.
 
 `AGENTS.md` files go at the end of the system prompt: yours (`~/.agents/AGENTS.md`), then the project's, from its root
 down to the folder ch runs in.
+
+## Morph
+
+ch starts as a heart: one loop, one bash tool, a short prompt. `morph` ([skills/morph/SKILL.md](skills/morph/SKILL.md))
+grows the rest for one project. The model studies how work gets done there (the build, the tests, the checks, how it
+deploys, what agents already struggled with in past sessions), then picks the cheapest thing that covers each need: a
+line in `AGENTS.md`, a skill in `.agents/skills/`, a tool or a loop change in `.ch/`. It checks the new harness with a
+headless run, and writes down what it built, why, and at which commit in `.ch/morph.md`.
+
+```
+> /skill:morph
+```
+
+Or just ask for it: the model also offers it in a repository that has no `.ch/morph.md` yet. Weeks later, as the project
+grows, morph again: the model reads `.ch/morph.md`, looks at what changed since that commit, and fixes, removes and adds.
+
+Everything it knows about morphing is in the skill, not the prompt: no call pays for it until it's needed. What it
+builds goes in the project's files only, never in `~/.ch` unless you
+ask. Since it changes `.ch/`, ch asks you to trust the project again on its next start: that's your review of what it
+did. Commit `AGENTS.md`, `.agents/` and `.ch/`, and everyone on the project gets the same harness.
 
 ## Files
 
@@ -425,6 +449,7 @@ down to the folder ch runs in.
 | `src/main.ts` | the entry point: the command line, `ch -s`, `ch login`, trust, overrides, then the CLI | no |
 | `src/auth.ts` | `ch login` and `ch logout`, the saved keys the providers read, and the ChatGPT sign-in's tokens | no |
 | `src/models.ts` | `ch model`: the models each provider offers, and the saved choice | no |
+| `skills/morph/` | the skill ch comes with: the model grows the harness for a project | replaced by a skill with the same name |
 | `bin/ch.js` | the `ch` command: strips ch's types when installed in `node_modules`, then runs `main.ts` | no |
 
 ### Adding a model connector

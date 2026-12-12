@@ -237,6 +237,15 @@ export const tools = { ...base, [name]: { ...base.bash, spec: { ...base.bash.spe
   assert.match(prompt, /timeout_s defaults to 7;/, "ch's own files see your config.ts");
 });
 
+test("ch's own skills, such as morph, are listed everywhere; yours or the project's win a name clash", () => {
+  const run = { home: home(), cwd: tmp(), env: { CH_MODEL: "fake/prompt" } };
+  const bundled = path.join(import.meta.dirname, "..", "skills", "morph", "SKILL.md");
+  assert.ok(ch(["-p", "x"], run).out.includes(`- morph: Reshape ch itself`), "listed");
+  assert.ok(ch(["-p", "x"], run).out.includes(`(${bundled})`), "with its path in ch's skills/");
+  write(run.home, { ".agents/skills/morph/SKILL.md": "---\ndescription: my own morph\n---\n" });
+  assert.match(ch(["-p", "x"], run).out, /- morph: my own morph \(/);
+});
+
 test("AGENTS.md and skills: yours always, the project's only once trusted", () => {
   const h = write(home(), {
     ".agents/AGENTS.md": "global rules",

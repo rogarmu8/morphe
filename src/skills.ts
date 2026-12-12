@@ -10,17 +10,21 @@
 // with bash when a task matches. `/skill:<name> [request]` loads one yourself. A skill whose frontmatter says
 // `disable-model-invocation: true` is yours alone: it isn't listed, so only /skill: loads it.
 // Skills live with the other files meant for the model, not in .ch/ (which only configures the harness):
-// ~/.agents/skills/ (yours), then the project's (if trusted), from its root down to where ch runs: on a name clash,
-// the last one found wins.
+// ch's own (skills/ next to src/, such as morph), then ~/.agents/skills/ (yours), then the project's (if trusted), from
+// its root down to where ch runs: on a name clash, the last one found wins.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// ch's own skills, such as morph.
+export const BUNDLED = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "skills");
 
 export type Skill = { name: string; description: string; path: string; manual?: boolean }; // manual: only /skill: loads it
 
 // dirs: the project's folders whose skills may be used (trust.ts decides).
 export function findSkills(dirs: string[]): Skill[] {
-  const roots = [os.homedir(), ...dirs].map((d) => path.join(d, ".agents", "skills"));
+  const roots = [BUNDLED, ...[os.homedir(), ...dirs].map((d) => path.join(d, ".agents", "skills"))];
   const byName = new Map<string, Skill>();
   for (const root of roots)
     for (const file of skillFiles(root)) {
