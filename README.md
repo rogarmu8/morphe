@@ -61,7 +61,7 @@ morphe -c                           # continue the last session here
 morphe -p "fix the failing test"    # headless: one task, the reply on stdout
 ```
 
-In a session, `/` lists morphe's commands: `/morph`, `/login`, `/model`, `/skill:<name>`, `/exit`.
+In a session, `/help` lists morphe's commands.
 
 > **No sandbox.** Commands run as you, with your files, network and credentials. morphe cuts its own keys out of
 > every command's output, but use a container or VM for code you don't trust.

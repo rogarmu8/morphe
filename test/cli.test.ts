@@ -105,7 +105,7 @@ test("in a session, / runs morphe's commands: /model switches the model for the 
   let out = "";
   run.child.stdout!.on("data", (d) => (out += d));
   const type = async (line: string, expect: RegExp) => { run.child.stdin!.write(line + "\n"); await until(() => expect.test(out)); };
-  await until(() => /\/ for commands/.test(out));
+  await until(() => /\/help lists the commands/.test(out));
   await type("/help", /\/login \[provider\]/);
   await type("/nope", /no command \/nope/);
   await type("/model fake/echo", /now using fake\/echo/);
@@ -181,6 +181,15 @@ test("overrides: yours (~/.morphe) build on morphe's, and the project's (.morphe
   assert.equal(morphe(["-p", "x"], run).out, "bash,mine,project\n");
   write(cwd, { ".morphe/lib/helper.ts": "export const x = 1;\n" });
   assert.match(morphe(["-p", "x"], run).err, /changed since you trusted it/);
+});
+
+test("an override that no longer loads is left out, with a warning, instead of stopping morphe", () => {
+  const h = write(home(), { ".morphe/tools.ts": addTool("mine") });
+  const cwd = write(tmp(), { ".morphe/tools.ts": 'import { gone } from "morphe/tools.ts";\nexport * from "morphe/tools.ts";\n' });
+  const r = morphe(["-p"], { home: h, cwd, input: "x", env: { MORPHE_MODEL: "fake/tools", MORPHE_TRUST: "1" } });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, "bash,mine\n", "yours still loads; the message on stdin still arrives");
+  assert.match(r.err, /\.morphe\/ doesn't load, so morphe runs without it: .*'gone'\n.*\/morph in this project repairs it/);
 });
 
 test("overrides work when ~/.morphe is a link to another folder (a dotfiles repository)", () => {

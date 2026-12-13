@@ -73,7 +73,7 @@ export async function run(opts: Options) {
   out.write(dim(`morphe · ${model.name} · ${skills.length} skill${skills.length === 1 ? "" : "s"}` +
     `${overrides.length ? ` · overrides: ${overrides.join(", ")}` : ""}\n` +
     `${ctx.session.fresh ? "new session" : `continuing "${ctx.meta.title.slice(0, 60)}"`} · ${ctx.session.dir}\n` +
-    `/ for commands (/login, /model, /help) · Ctrl-C interrupts, Ctrl-D exits · morphe -s picks a session\n`));
+    `/help lists the commands · Ctrl-C interrupts, Ctrl-D exits · morphe -s picks a session\n`));
   // The output goes through `muted`, so a hidden answer (an API key for /login) isn't echoed.
   let muted = false;
   const output = Object.defineProperty(new Writable({
@@ -114,14 +114,14 @@ export async function run(opts: Options) {
     ui.notice(`now using ${agent.model.name}`);
   };
   const commands: Record<string, Command> = {
+    exit: { usage: "/exit", about: "leave morphe (or Ctrl-D)", run: () => exit(0) },
+    help: { usage: "/help", about: "list these commands", run: () => out.write(help(commands)) },
     login: { usage: "/login [provider]", about: "log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek",
       run: async (a, io) => { await login(a[0], io); await reload(); } },
     logout: { usage: "/logout [provider]", about: "remove a saved key, or end the ChatGPT sign-in (chatgpt)",
       run: async (a, io) => { await logout(a[0], io); await reload(); } },
-    model: { usage: "/model [<provider>/<model> [level]]", about: "pick the model and its thinking level",
+    model: { usage: "/model [provider/model] [level]", about: "pick the model and its thinking level",
       run: async (a, io) => { await pickModel(a[0], a[1], io); await reload(); } },
-    help: { usage: "/help", about: "list these commands", run: () => out.write(help(commands)) },
-    exit: { usage: "/exit", about: "leave morphe (or Ctrl-D)", run: () => exit(0) },
   };
 
   let text = opts.message;
@@ -166,14 +166,14 @@ export async function run(opts: Options) {
 type Command = { usage: string; about: string; run(args: string[], io: Prompt): unknown };
 
 const help = (commands: Record<string, Command>) =>
-  Object.values(commands).map((c) => `  ${c.usage.padEnd(36)} ${c.about}\n`).join("") +
+  "  [ ] is optional, < > is required\n" + Object.values(commands).map((c) => `  ${c.usage.padEnd(36)} ${c.about}\n`).join("") +
   `  ${"/morph [request]".padEnd(36)} shape morphe to this project (the morph skill)\n` +
   `  ${"/skill:<name> [request]".padEnd(36)} load a skill, then send the request\n`;
 
 // Tab completion of the commands and skills.
 export function complete(line: string, skills: string[]): [string[], string] {
   if (!line.startsWith("/") || /\s/.test(line)) return [[], line];
-  const all = [...["morph", "login", "logout", "model", "help", "exit"].map((c) => `/${c}`), ...skills.map((s) => `/skill:${s}`)];
+  const all = [...["exit", "help", "login", "logout", "model", "morph"].map((c) => `/${c}`), ...skills.map((s) => `/skill:${s}`)];
   const hits = all.filter((c) => c.startsWith(line));
   return [hits.length ? hits : all, line];
 }
