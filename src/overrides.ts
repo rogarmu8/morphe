@@ -32,13 +32,23 @@ export function replacements(dir: string): string[] {
   }).filter((f) => REPLACEABLE.test(f)).sort();
 }
 
-// root: the project's root folder (see trust.ts); project: whether its layer is used (trust.ts decides).
-export function install(root: string, project: boolean) {
+// root: the project's root folder (see trust.ts); project: whether its layer is used (trust.ts decides);
+// skip: folders left out because they failed to load (see main.ts).
+export function install(root: string, project: boolean, skip: string[] = []) {
   for (const dir of [...(project ? [path.join(root, ".morphe")] : []), path.join(os.homedir(), ".morphe")]) {
+    if (skip.includes(dir)) continue;
     const files = replacements(dir);
     if (files.length) layers.push({ dir, real: fs.realpathSync(dir), files });
   }
   if (layers.length) registerHooks({ resolve });
+}
+
+// The folder an error comes from: the one its message or stack names (an override that no longer loads, say after an
+// upgrade of morphe). Else, when it names none, the topmost one.
+export function culprit(e: unknown): string | undefined {
+  const text = `${(e as any)?.message ?? ""}\n${(e as any)?.stack ?? ""}`;
+  const named = layers.find((l) => [l.dir, l.real].some((d) => text.includes(d + path.sep) || text.includes(pathToFileURL(d).href + "/")));
+  return (named ?? layers[0])?.dir;
 }
 
 // The files replaced, for the banner: .morphe/tools.ts (the project's), ~/.morphe/tools.ts (yours).

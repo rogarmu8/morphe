@@ -2,9 +2,12 @@
 // The entry point. It reads the command line, finds the session (-s lists them), finds the project and decides
 // whether its own files are trusted (trust.ts), and puts the overrides in place (overrides.ts). Only then does it load
 // the rest of morphe (cli.ts), so every import sees the right version. Nothing imported here can be replaced.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { Options } from "./cli.ts";
-import { install } from "./overrides.ts";
+import { culprit, install } from "./overrides.ts";
 import { folderOf, pickSession } from "./sessions.ts";
 import { projectDirs, projectRoot, trusted } from "./trust.ts";
 
@@ -23,7 +26,7 @@ mo is the same command, shorter.
   morphe model <provider>/<model> [low|medium|high|xhigh|max|default]
                             set them directly
 
-In a session, type / for commands: /login, /logout, /model, /help, /exit. Type /morph to shape morphe to the project.
+In a session, /help lists the commands.
 
 Settings are environment variables: MORPHE_MODEL, MORPHE_EFFORT, MORPHE_WINDOW, MORPHE_COMPACT_AT, MORPHE_BASE_URL,
 MORPHE_API_KEY, MORPHE_TRUST, MORPHE_BASH.`;
@@ -45,6 +48,8 @@ if (args[0] === "model" && args.length <= 3) {
 }
 
 const opts: Options = { headless: false, message: "", dirs: [] };
+// Override folders that failed to load in an earlier try (see below).
+const skipped: string[] = JSON.parse(process.env.MORPHE_SKIP_OVERRIDES ?? "[]");
 let pick = false;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
@@ -62,13 +67,31 @@ opts.message = words.join(" ").trim();
 try {
   if (pick) opts.session = (await pickSession()) ?? process.exit(0);
   if (opts.session && opts.session !== "latest") process.chdir(folderOf(opts.session)); // a session runs in its folder
-  if (opts.headless && !opts.message && !process.stdin.isTTY) opts.message = fs.readFileSync(0, "utf8").trim();
-  if (opts.headless && !opts.message) fail('-p needs a message: morphe -p "fix the failing test"');
+  if (opts.headless && !opts.message && process.stdin.isTTY) fail('-p needs a message: morphe -p "fix the failing test"');
   const cwd = process.cwd(), root = projectRoot(cwd), project = await trusted(root, cwd, opts.headless);
   if (project) opts.dirs = projectDirs(root, cwd);
-  install(root, project);
+  install(root, project, skipped);
 } catch (e: any) {
   fail(e.message);
 }
 
-await (await import("./cli.ts")).run(opts);
+// An override that no longer loads (written for an older morphe, say) mustn't lock you out: morphe starts again
+// without its folder, and says why. Node keeps a module that failed to load, so it takes a new process. Stdin is
+// still unread here, so the new one gets it.
+let cli: typeof import("./cli.ts");
+try {
+  cli = await import("./cli.ts");
+} catch (e: any) {
+  const dir = culprit(e);
+  if (!dir) throw e;
+  const home = os.homedir(), yours = dir === path.join(home, ".morphe");
+  console.error(`[morphe] ${yours ? "~/.morphe" : path.relative(process.cwd(), dir) || dir}/ doesn't load, so morphe runs ` +
+    `without it: ${String(e.message).split("\n")[0]}${yours ? "" : "\n[morphe] /morph in this project repairs it."}`);
+  process.on("SIGINT", () => {}); // Ctrl-C is for the new morphe; this one just waits for it
+  const r = spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)],
+    { stdio: "inherit", env: { ...process.env, MORPHE_SKIP_OVERRIDES: JSON.stringify([...skipped, dir]) } });
+  process.exit(r.status ?? 1);
+}
+if (opts.headless && !opts.message) opts.message = fs.readFileSync(0, "utf8").trim();
+if (opts.headless && !opts.message) fail('-p needs a message: morphe -p "fix the failing test"');
+await cli.run(opts);
