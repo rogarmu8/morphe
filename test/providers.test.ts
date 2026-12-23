@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import type { Message, Request } from "../src/connector.ts";
 import { setHome, tmp } from "./helpers.ts";
@@ -405,5 +406,30 @@ test("chatgpt: a used-up plan is a plain error, not retried; a refused request i
     await assert.rejects(chatgpt("gpt-x").call(request(hi)), Rejected);
   } finally {
     server.close();
+  }
+});
+
+const { prompt } = await import("../src/auth.ts");
+
+test("prompt: an aborted signal withdraws a question without swallowing the next line", async () => {
+  const input = new PassThrough(), out = new PassThrough();
+  const io = prompt(input, out);
+  try {
+    const ac = new AbortController();
+    const withdrawn = io.ask("Waiting: ", false, ac.signal);
+    ac.abort();
+    await assert.rejects(withdrawn, (e: Error) => e.message === "no answer" && e.name !== "AbortError");
+
+    const next = io.ask("Model: ");
+    input.write("1\n");
+    assert.equal(await next, "1");
+
+    input.write("a\nb\n");
+    input.end();
+    assert.equal(await io.ask("First: "), "a");
+    assert.equal(await io.ask("Second: "), "b");
+    await assert.rejects(io.ask("Third: "), /no answer/);
+  } finally {
+    io.close();
   }
 });

@@ -308,23 +308,32 @@ export type Prompt = {
   handOver<T>(f: () => T): T;
   close(): void;
 };
-export function prompt(): Prompt {
-  let muted = false;
-  const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
-  const rl = readline.createInterface({ input: process.stdin, output, terminal: !!process.stdin.isTTY });
-  rl.on("SIGINT", () => { process.stdout.write("\n"); process.exit(130); });
-  const lines = rl[Symbol.asyncIterator](); // keeps lines that arrive before they're asked for
-  let closed = false;
+export function prompt(input: NodeJS.ReadableStream = process.stdin, out: NodeJS.WritableStream = process.stdout): Prompt {
+  let muted = false, closed = false, wake = () => {};
+  const buffered: string[] = []; // keeps lines that arrive before they're asked for
+  const tty = Boolean((input as any).isTTY);
+  const output = new Writable({ write(chunk, _enc, done) { if (!muted) out.write(chunk); done(); } });
+  const rl = readline.createInterface({ input, output, terminal: tty });
+  rl.on("SIGINT", () => { out.write("\n"); process.exit(130); });
+  rl.on("line", (line) => { buffered.push(line); wake(); });
+  rl.on("close", () => { closed = true; wake(); });
   return {
-    say: (text: string) => console.log(text),
-    async ask(question: string, hidden = false): Promise<string> {
-      rl.setPrompt(question); // so a redrawn line keeps the question
-      rl.prompt();
+    say: (text: string) => { out.write(text + "\n"); },
+    async ask(question: string, hidden = false, signal?: AbortSignal): Promise<string> {
+      if (signal?.aborted) throw new Error("no answer");
+      if (!closed) { rl.setPrompt(question); rl.prompt(); } // so a redrawn line keeps the question
       muted = hidden;
-      const next = await lines.next();
-      if (hidden) { muted = false; if (process.stdin.isTTY) process.stdout.write("\n"); }
-      if (next.done) throw new Error("no answer");
-      return String(next.value).trim();
+      const stop = () => wake();
+      signal?.addEventListener("abort", stop, { once: true });
+      try {
+        while (!buffered.length && !closed && !signal?.aborted) await new Promise<void>((r) => (wake = r));
+      } finally {
+        wake = () => {};
+        signal?.removeEventListener("abort", stop);
+        if (hidden) { muted = false; if (tty && !signal?.aborted) out.write("\n"); }
+      }
+      if (signal?.aborted || !buffered.length) throw new Error("no answer");
+      return buffered.shift()!.trim();
     },
     handOver,
     close() { if (!closed) { closed = true; rl.close(); } },
