@@ -116,6 +116,54 @@ test("in a session, / runs morphe's commands: /model switches the model for the 
   assert.deepEqual(userTexts(h, sessions(h)[0]), ["said after the switch"], "commands aren't sent to the model");
 });
 
+test("in a session, /logout reloads credentials for the same model and /model retries an unusable one", async () => {
+  const flag = path.join(tmp("flag"), "ready");
+  const h = write(home(), {
+    ".morphe/auth.json": JSON.stringify({ keys: { deepseek: "sk-saved-key" } }),
+    ".morphe/providers/deepseek.ts": `import { stored } from "../auth.ts";
+export default function(model: string) {
+  const key = stored("deepseek") ?? "none";
+  return { name: "deepseek/" + model, window: 100_000, async call({ onText }: any) {
+    const text = "key=" + key; onText(text);
+    return { model, content: [{ type: "text", text }], stop: "end", usage: { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 } };
+  } };
+}\n`,
+    ".morphe/providers/flaky.ts": `import fs from "node:fs";
+export default function(model: string) {
+  if (!fs.existsSync(${JSON.stringify(flag)})) throw new Error("not ready");
+  return { name: "flaky/" + model, window: 100_000, async call({ onText }: any) {
+    onText("ready");
+    return { model, content: [{ type: "text", text: "ready" }], stop: "end", usage: { input: 1, cacheRead: 0, cacheWrite: 0, output: 1 } };
+  } };
+}\n`,
+  });
+
+  const s1 = start([], { home: h, cwd: tmp(), env: { MORPHE_MODEL: "deepseek/m" } });
+  after(() => s1.child.kill());
+  let out1 = "";
+  s1.child.stdout!.on("data", (d) => (out1 += d));
+  const type1 = async (line: string, expect: RegExp) => { s1.child.stdin!.write(line + "\n"); await until(() => expect.test(out1)); };
+  await until(() => /\/help lists the commands/.test(out1));
+  await type1("first", /key=sk-saved-key/);
+  await type1("/logout deepseek", /Removed the DeepSeek key/);
+  await type1("second", /key=none/);
+  s1.child.stdin!.end();
+  assert.equal(await s1.exited, 0);
+
+  const s2 = start([], { home: h, cwd: tmp(), env: { MORPHE_MODEL: "flaky/m" } });
+  after(() => s2.child.kill());
+  let out2 = "";
+  s2.child.stdout!.on("data", (d) => (out2 += d));
+  const type2 = async (line: string, expect: RegExp) => { s2.child.stdin!.write(line + "\n"); await until(() => expect.test(out2)); };
+  await until(() => /\/help lists the commands/.test(out2));
+  await type2("first", /flaky\/m can't be used: not ready/);
+  fs.writeFileSync(flag, "");
+  await type2("/model flaky/m", /morphe now uses flaky\/m/);
+  await type2("second", /ready\n/);
+  s2.child.stdin!.end();
+  assert.equal(await s2.exited, 0);
+});
+
 test("one morphe per session; ending morphe stops its command and releases the session", posixOnly, async () => {
   const h = home(), cwd = tmp();
   morphe(["-p", "first"], { home: h, cwd, env: echo });

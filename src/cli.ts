@@ -35,10 +35,14 @@ export async function run(opts: Options) {
     turnEnd: (meter) => out.write(`\n${dim(meter)}\n`),
   };
 
-  let model: Connector, ctx: Context;
+  let model: Connector, ctx: Context, broken = false;
+  const load = (spec: string): Promise<Connector> => connect(spec).then(
+    (m) => { broken = false; return m; },
+    (e) => { broken = true; return unusable(spec, e); },
+  );
   try {
     // In a session, a model that can't be loaded isn't the end: /model picks another.
-    model = await connect(MODEL).catch((e) => (opts.headless ? Promise.reject(e) : unusable(MODEL, e)));
+    model = await (opts.headless ? connect(MODEL) : load(MODEL));
     ctx = new Context(process.cwd(), opts.session, WINDOW ?? model.window);
   } catch (e: any) {
     console.error(`[morphe] ${e.message}`);
@@ -106,20 +110,22 @@ export async function run(opts: Options) {
     close() {},
   });
   // After /login, /logout or /model: the model the settings now name, from the next message on.
-  const reload = async () => {
+  // /login and /logout pass force so the connector reloads credentials even when the model name stays the same.
+  const reload = async (force = false) => {
     (config as any).reloadModel?.(); // an older config.ts of yours may not have it
-    if (config.MODEL === agent.model.name) return;
-    agent.model = await connect(config.MODEL).catch((e) => unusable(config.MODEL, e));
+    const changed = config.MODEL !== agent.model.name;
+    if (!force && !changed && !broken) return;
+    agent.model = await load(config.MODEL);
     ctx.window = WINDOW ?? agent.model.window;
-    ui.notice(`now using ${agent.model.name}`);
+    if (changed) ui.notice(`now using ${agent.model.name}`);
   };
   const commands: Record<string, Command> = {
     exit: { usage: "/exit", about: "leave morphe (or Ctrl-D)", run: () => exit(0) },
     help: { usage: "/help", about: "list these commands", run: () => out.write(help(commands)) },
     login: { usage: "/login [provider]", about: "log in to anthropic, openai (or your ChatGPT plan), openrouter or deepseek",
-      run: async (a, io) => { await login(a[0], io); await reload(); } },
+      run: async (a, io) => { await login(a[0], io); await reload(true); } },
     logout: { usage: "/logout [provider]", about: "remove a saved key, or end the ChatGPT sign-in (chatgpt)",
-      run: async (a, io) => { await logout(a[0], io); await reload(); } },
+      run: async (a, io) => { await logout(a[0], io); await reload(true); } },
     model: { usage: "/model [provider/model] [level]", about: "pick the model and its thinking level",
       run: async (a, io) => { await pickModel(a[0], a[1], io); await reload(); } },
   };
